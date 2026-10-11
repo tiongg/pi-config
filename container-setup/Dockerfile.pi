@@ -30,7 +30,7 @@ RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.1.0
 # copy files into the volume directly (see README) or delete the volume.
 COPY models-store.json /root/.pi/agent/models-store.json
 COPY settings.json     /root/.pi/agent/settings.json
-COPY auto-approve.ts   /root/.pi/agent/extensions/auto-approve.ts
+COPY extensions/       /root/.pi/agent/extensions/
 
 # git: trust the mounted workspace and any read-only reference mounts
 RUN git config --global --add safe.directory /workspace \

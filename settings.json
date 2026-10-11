@@ -4,6 +4,7 @@
   "defaultModel": "glm-5.3",
   "packages": [
     "npm:pi-permission-system",
-    "npm:pi-sandbox"
+    "npm:pi-sandbox",
+    "npm:pi-subagents"
   ]
 }

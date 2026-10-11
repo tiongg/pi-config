@@ -4,3 +4,5 @@
 - When coding, avoid leaving comments everywhere. Only use comments to document tricky knowledge.
 - Remove deadcode whenever possible.
 - Never use emojis unless explicitly told to.
+- Never commit unless told to.
+- When commiting, omit co-authors. Keep the commit message short and sweet, and use sementic commit messages.

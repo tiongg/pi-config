@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# pibuild — rebuild the pi sandbox image, optionally re-seeding the volume.
+#
+# Run this on the HOST. It cannot run inside the sandbox: there is no docker
+# socket in the container (deliberately).
+#
+# Usage:
+#   pibuild           rebuild the image (default: pi-sandbox)
+#   pibuild --sync    also copy extensions/ into the existing volume
+#                     (the image seed only applies to fresh volumes)
+#
+# Environment overrides (same as pid):
+#   PID_IMAGE   docker image (default: pi-sandbox)
+#   PID_VOLUME  named volume (default: pi-agent-home)
+#
+# --sync deliberately touches only extensions/. The volume's settings.json,
+# models-store.json, sessions, and login are left alone; resetting those
+# means deleting the volume (see README).
+set -euo pipefail
+
+IMAGE="${PID_IMAGE:-pi-sandbox}"
+VOLUME="${PID_VOLUME:-pi-agent-home}"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+SYNC=0
+for arg in "$@"; do
+  case "$arg" in
+    --sync) SYNC=1 ;;
+    *)
+      echo "pibuild: unknown flag: $arg (use --sync)" >&2
+      exit 1
+      ;;
+  esac
+done
+
+docker build -t "$IMAGE" -f "$DIR/Dockerfile.pi" "$DIR"
+
+if [[ $SYNC -eq 1 ]]; then
+  docker run --rm \
+    -v "$VOLUME:/root/.pi/agent" \
+    -v "$DIR:/src:ro" \
+    alpine cp /src/extensions/. /root/.pi/agent/extensions/
+  echo "pibuild: synced extensions/ into volume $VOLUME"
+fi

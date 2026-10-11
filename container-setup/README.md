@@ -29,7 +29,9 @@ that entire class of bug stops mattering — there is no host path to leak.
 
 - `Dockerfile.pi` — the sandbox image (node 24, git, ripgrep, bun, pi, seeded pi home)
 - `pid` — host wrapper script
-- `auto-approve.ts` — classifier extension (baked into the image)
+- `pibuild` — host script: rebuild the image, optionally re-seed the volume's extensions
+- `extensions/` — extensions baked into the image (`auto-approve.ts` classifier,
+  `clear.ts`, `stats-footer.ts`)
 - `models-store.json` — zai model definitions for the container (no secrets)
 - `settings.json` — container pi settings (defaults: zai / glm-5.3)
 
@@ -38,7 +40,7 @@ that entire class of bug stops mattering — there is no host path to leak.
 ```bash
 cd /root/.pi/agent/container-setup
 docker build -t pi-sandbox -f Dockerfile.pi .
-chmod +x pid && cp pid ~/bin/pid   # or anywhere on PATH
+chmod +x pid pibuild && cp pid pibuild ~/bin/   # or anywhere on PATH
 ```
 
 First run in a project — **no login needed**: the wrapper forwards your
@@ -137,15 +139,13 @@ volume. The container therefore shares the host's login and never needs
 
 ## Updating
 
-- **pi version**: edit the pin in `Dockerfile.pi`, rebuild. The named volume
+- **pi version**: edit the pin in `Dockerfile.pi`, rebuild (`pibuild`). The named volume
   keeps your login, settings, and sessions.
 - **Extension / settings / models**: the volume shadows the image's seeded
-  copies after first use. Update in place without losing the login:
+  copies after first use. Update extensions in place without losing the login:
 
   ```bash
-  docker run --rm -v pi-agent-home:/root/.pi/agent \
-    -v /root/.pi/agent/container-setup:/src alpine \
-    cp /src/auto-approve.ts /root/.pi/agent/extensions/auto-approve.ts
+  pibuild --sync   # rebuild image + cp extensions/ into the volume
   ```
 
 - **Nuclear reset** (wipes login, sessions, settings):
