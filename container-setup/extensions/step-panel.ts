@@ -2,9 +2,11 @@
  * step-panel: replaces per-tool transcript boxes with one fixed-height panel
  * per agent turn. All tool calls render zero transcript lines; a live panel
  * (widget pinned above the editor) shows step summaries on the left and the
- * active step's output tail on the right. When the turn settles the widget
- * empties and a dim history card with every step line is appended to the
- * transcript.
+ * active step's output tail on the right. When the final assistant response
+ * (a message without tool calls) completes, the final state of every step is
+ * appended to the transcript as a dim history card right before that response;
+ * if the run ends without such a message (error, abort mid-tools), the card is
+ * appended at settlement instead.
  */
 
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
@@ -152,6 +154,10 @@ function summarize(tool: string, args: unknown): string {
 function clampSummary(text: string): string {
 	const cleaned = text.replace(/\s+/g, " ").trim();
 	return cleaned.length > MAX_SUMMARY_LEN ? cleaned.slice(0, MAX_SUMMARY_LEN) : cleaned;
+}
+
+function hasToolCalls(content: unknown): boolean {
+	return Array.isArray(content) && content.some((b) => (b as { type?: string })?.type === "toolCall");
 }
 
 function contentLines(content: unknown): OutLine[] {
@@ -329,10 +335,12 @@ export default function stepPanelExtension(pi: ExtensionAPI) {
 	let activeTui: TUI | undefined;
 	let activeTheme: Theme | undefined;
 	let turn: TurnState | undefined;
+	let cardAppended = false;
 
 	const resetTurn = () => {
 		if (turn) turn.finalized = true;
 		turn = undefined;
+		cardAppended = false;
 	};
 
 	const refresh = () => {
@@ -342,6 +350,22 @@ export default function stepPanelExtension(pi: ExtensionAPI) {
 	const ensureTurn = (): TurnState => {
 		turn ??= { steps: [], finalized: false };
 		return turn;
+	};
+
+	const appendCard = () => {
+		if (!turn) return;
+		cardAppended = true;
+		turn.finalized = true;
+		const last = turn.steps[turn.steps.length - 1];
+		pi.appendEntry<StepCardData>("step-card", {
+			steps: turn.steps.map((s) => ({
+				tool: s.tool,
+				summary: s.summary,
+				error: s.error,
+				durationMs: s.durationMs,
+			})),
+			lastOutput: last ? last.lines.slice(-MAX_CARD_OUTPUT_LINES).map((l) => l.text) : [],
+		});
 	};
 
 	// zero-line tool rendering: renderShell "self" plus empty call and result
@@ -409,6 +433,18 @@ export default function stepPanelExtension(pi: ExtensionAPI) {
 		refresh();
 	});
 
+	// extension message_end handlers run before pi persists the assistant
+	// message entry, so a card appended here renders before the final response.
+	// "error"/"length" endings are skipped: pi may retry and continue the run.
+	pi.on("message_end", (event) => {
+		if (cardAppended || !turn || turn.steps.length === 0) return;
+		const message = event.message as { role?: string; stopReason?: string; content?: unknown };
+		if (message.role !== "assistant") return;
+		if (message.stopReason !== "stop" && message.stopReason !== "aborted") return;
+		if (hasToolCalls(message.content)) return;
+		appendCard();
+	});
+
 	pi.on("agent_settled", () => {
 		if (!turn) return;
 		for (const step of turn.steps) {
@@ -417,17 +453,7 @@ export default function stepPanelExtension(pi: ExtensionAPI) {
 				step.error = true; // blocked or aborted before a result arrived
 			}
 		}
-		turn.finalized = true;
-		const last = turn.steps[turn.steps.length - 1];
-		pi.appendEntry<StepCardData>("step-card", {
-			steps: turn.steps.map((s) => ({
-				tool: s.tool,
-				summary: s.summary,
-				error: s.error,
-				durationMs: s.durationMs,
-			})),
-			lastOutput: last ? last.lines.slice(-MAX_CARD_OUTPUT_LINES).map((l) => l.text) : [],
-		});
+		if (!cardAppended) appendCard();
 		refresh();
 	});
 }

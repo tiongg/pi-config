@@ -48,10 +48,12 @@ const HARD_BLOCKS: { test: RegExp; reason: string }[] = [
  */
 const SHELL_METACHARS = /[;&|<>`$()\n\r]/;
 
-/** Simple read-only / environment commands that never need a model call. */
+/** Simple read-only / inspection commands that never need a model call.
+ * No "env": it dumps the whole environment, including anything passed
+ * through `docker run -e`. */
 const SAFE_COMMANDS = new Set([
 	"ls", "pwd", "cat", "head", "tail", "wc", "file", "stat", "du", "df",
-	"echo", "printf", "which", "whoami", "id", "date", "uname", "env",
+	"echo", "printf", "which", "whoami", "id", "date", "uname",
 	"true", "false", "sort", "uniq", "diff", "tree", "rg", "grep", "find",
 	"sleep", "basename", "dirname", "realpath", "md5sum", "sha256sum",
 ]);
@@ -81,8 +83,13 @@ function fastPathAllow(cmd: string): boolean {
 	if (!first) return false;
 	if (first === "git") {
 		let i = 1;
-		// skip global flags (e.g. `git -C /workspace log`)
-		while (i < words.length && (words[i] === "-C" ? (i += 2, true) : words[i].startsWith("-") ? (i++, true) : false)) i++;
+		// skip global flags (e.g. `git -C /workspace log`); -C and -c consume
+		// a value. Unknown value-taking flags fall through to the classifier.
+		while (i < words.length) {
+			if (words[i] === "-C" || words[i] === "-c") i += 2;
+			else if (words[i].startsWith("-")) i++;
+			else break;
+		}
 		const sub = words[i];
 		return !!sub && SAFE_GIT_SUBCOMMANDS.has(sub);
 	}
@@ -117,12 +124,14 @@ async function classify(ctx: any, command: string): Promise<"ALLOW" | "ASK"> {
 		};
 
 		let text = "";
+		let timedOut = false;
 		const readStream = async () => {
 			const stream = ctx.modelRegistry.streamSimple(model, context, {
 				maxTokens: CLASSIFIER_MAX_TOKENS,
 				reasoning: "low",
 			});
 			for await (const ev of stream) {
+				if (timedOut) break; // race lost: stop consuming the stream
 				if (ev.type === "text_delta") {
 					text += ev.delta;
 					if (text.length >= 64) break;
@@ -131,14 +140,20 @@ async function classify(ctx: any, command: string): Promise<"ALLOW" | "ASK"> {
 				}
 			}
 		};
-		const timeout = new Promise<never>((_, reject) =>
-			setTimeout(() => reject(new Error("classifier timeout")), CLASSIFIER_TIMEOUT_MS),
-		);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => {
+				timedOut = true;
+				reject(new Error("classifier timeout"));
+			}, CLASSIFIER_TIMEOUT_MS);
+		});
 		await Promise.race([readStream(), timeout]);
 
 		return /^\s*ALLOW\b/i.test(text) ? "ALLOW" : "ASK";
 	} catch {
 		return "ASK"; // fail-safe: ask the user
+	} finally {
+		clearTimeout(timer);
 	}
 }
 

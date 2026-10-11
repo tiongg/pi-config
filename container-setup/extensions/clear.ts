@@ -5,7 +5,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
  * /clear — delete the current session file and start a fresh session.
  *
  * Usage:
- *   /clear        (asks for confirmation when a UI is available)
+ *   /clear        (asks for confirmation; refused in headless mode)
  *   /clear force  (skips confirmation)
  */
 export default function clearExtension(pi: ExtensionAPI) {
@@ -31,14 +31,22 @@ export default function clearExtension(pi: ExtensionAPI) {
         return;
       }
 
-      // Confirm before deleting — this is irreversible.
-      if (!force && ctx.hasUI) {
+      // Confirm before deleting - this is irreversible.
+      if (!force) {
+        // Without a UI there is no way to confirm; require an explicit force.
+        if (!ctx.hasUI) {
+          ctx.ui.notify(
+            "Headless mode: /clear needs 'force' to delete a session.",
+            "error",
+          );
+          return;
+        }
         const ok = await ctx.ui.confirm(
           "Delete the current session permanently?",
           sessionFile,
         );
         if (!ok) {
-          ctx.ui.notify("Cancelled — session kept.", "info");
+          ctx.ui.notify("Cancelled - session kept.", "info");
           return;
         }
       }
