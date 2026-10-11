@@ -32,6 +32,13 @@ that entire class of bug stops mattering — there is no host path to leak.
 - `pibuild` — host script: rebuild the image, optionally re-seed the volume's extensions
 - `extensions/` — extensions baked into the image (`auto-approve.ts` classifier,
   `clear.ts`, `stats-footer.ts`)
+- `tests/` — unit tests for the extensions (node:test, zero runtime deps;
+  never loaded by pi - keep test files out of `extensions/`, since pi loads
+  every `.ts` file there and `pibuild --sync` copies the whole directory
+  into the volume)
+- `package.json` — test scripts plus an optional
+  `@earendil-works/pi-coding-agent` devDependency pinned to the image's pi
+  version for editor types; nothing here enters the Docker image
 - `models-store.json` — zai model definitions for the container (no secrets)
 - `settings.json` — container pi settings (defaults: zai / glm-5.3)
 
@@ -60,6 +67,25 @@ pid ~/projects/other    # explicit directory
 pid --ro /root/some/ref # read-only extra mount at /ro/ref
 pid -- -m zai/glm-5.3   # pass flags to pi
 ```
+
+## Tests
+
+Zero runtime dependencies: Node 24 runs the TypeScript tests natively, and
+`tests/pi-alias.mjs` resolves the `@earendil-works/*` imports to the
+installed pi package the same way pi's own extension loader does.
+
+```bash
+cd container-setup
+npm test    # node --import ./tests/pi-alias.mjs --test tests/
+```
+
+(Works without `npm install`; installing the devDependency only adds editor
+types. If pi lives somewhere other than the global npm install, point
+`PI_TEST_ROOT` at its package directory.)
+
+The tests stub `ExtensionAPI`/`ExtensionContext` (see `tests/helpers.ts`)
+and drive the extensions' exported functions and event handlers directly,
+including the classifier's ALLOW/ASK/timeout paths via a fake model stream.
 
 ## Verify the boundary (recommended after first setup)
 
@@ -140,7 +166,8 @@ volume. The container therefore shares the host's login and never needs
 ## Updating
 
 - **pi version**: edit the pin in `Dockerfile.pi`, rebuild (`pibuild`). The named volume
-  keeps your login, settings, and sessions.
+  keeps your login, settings, and sessions. Keep the `@earendil-works/pi-coding-agent`
+  devDependency in `package.json` in sync with the same pin so tests keep resolving.
 - **Extension / settings / models**: the volume shadows the image's seeded
   copies after first use. Update extensions in place without losing the login:
 

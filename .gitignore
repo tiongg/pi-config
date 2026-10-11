@@ -22,6 +22,9 @@ session-manager-config.toml
 # Extension dependencies (install locally)
 extensions/*/node_modules/
 
+# Test dependencies (container-setup)
+container-setup/node_modules/
+
 # OS files
 .DS_Store
 Thumbs.db

@@ -1,0 +1,12 @@
+{
+  "name": "pi-container-setup",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --import ./tests/pi-alias.mjs --test tests/",
+    "test:watch": "node --import ./tests/pi-alias.mjs --watch --test tests/"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.1.0"
+  }
+}

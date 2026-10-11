@@ -67,14 +67,15 @@ type PiModel = NonNullable<ExtensionContext["model"]>;
  * Format token counts for compact footer display (same rules as the built-in
  * footer). `megaAt` sets when the k -> M switch happens: I/O counters switch
  * at 1M, but context pairs share the unit until 10M so "64k / 1000k" never
- * becomes "64k / 1.0M".
+ * becomes "64k / 1.0M". The M unit is always millions; `megaAt` only sets
+ * when the switch happens.
  */
-function formatTokens(count: number, megaAt = 1_000_000): string {
+export function formatTokens(count: number, megaAt = 1_000_000): string {
   if (count < 1000) return String(count);
   if (count < 10_000) return `${(count / 1000).toFixed(1)}k`;
   if (count < megaAt) return `${Math.round(count / 1000)}k`;
-  if (count < megaAt * 10) return `${(count / megaAt).toFixed(1)}M`;
-  return `${Math.round(count / megaAt)}M`;
+  if (count < megaAt * 10) return `${(count / 1_000_000).toFixed(1)}M`;
+  return `${Math.round(count / 1_000_000)}M`;
 }
 
 /** Shorten the cwd like the built-in footer (~ for home). */
@@ -238,7 +239,7 @@ interface Stats {
   contextPercent: number | null;
 }
 
-function computeStats(ctx: ExtensionContext): Stats {
+export function computeStats(ctx: ExtensionContext): Stats {
   // Cumulative input/output totals - same aggregation as the built-in footer.
   let input = 0;
   let output = 0;
@@ -301,7 +302,7 @@ function computeStats(ctx: ExtensionContext): Stats {
 // ---------------------------------------------------------------------------
 
 /** Line 1 left half: last cwd segment (branch) • session name. */
-function pwdLineText(
+export function pwdLineText(
   cwd: string,
   branch: string,
   sessionName: string,
@@ -319,7 +320,7 @@ function pwdLineText(
 }
 
 /** Line 2 left half: I:/O: tokens, per-step delta, context/window. */
-function statsParts(s: Stats, theme: Theme): string[] {
+export function statsParts(s: Stats, theme: Theme): string[] {
   const parts: string[] = [];
   const io: string[] = [];
   if (s.input > 0)
@@ -350,7 +351,7 @@ function statsParts(s: Stats, theme: Theme): string[] {
 }
 
 /** Model id plus thinking level, optionally prefixed with the provider. */
-function modelBaseText(
+export function modelBaseText(
   model: PiModel | undefined,
   thinkingLevel: string,
   theme: Theme,
@@ -368,7 +369,7 @@ function modelBaseText(
 }
 
 /** Wide layout line 1: quota right-aligned next to the pwd text. */
-function withQuotaOnLine1(
+export function withQuotaOnLine1(
   line1: string,
   quota: string,
   width: number,
@@ -387,7 +388,7 @@ function withQuotaOnLine1(
 
 /** Wide layout line 2: stats left, model right-aligned; drops the model
  * (not the stats) when they do not both fit. */
-function statsAndModelLine(
+export function statsAndModelLine(
   parts: string[],
   model: PiModel | undefined,
   thinkingLevel: string,
@@ -425,7 +426,7 @@ function statsAndModelLine(
 }
 
 /** Line 3: extension statuses (like the built-in footer). */
-function extensionStatusLine(
+export function extensionStatusLine(
   statuses: Map<string, string>,
   width: number,
   theme: Theme,
