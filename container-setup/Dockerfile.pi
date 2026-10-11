@@ -18,6 +18,7 @@ RUN apt-get update \
 
 # bun — project tooling (e.g. husky hooks in the ottr repo)
 ENV BUN_INSTALL=/root/.bun
+ENV TZ=Asia/Singapore
 RUN curl -fsSL https://bun.sh/install | bash \
  && ln -s /root/.bun/bin/bun /usr/local/bin/bun \
  && ln -s /root/.bun/bin/bunx /usr/local/bin/bunx
