@@ -1,0 +1,171 @@
+# pi sandbox — deterministic project isolation
+
+Run pi with **full control of one project directory** while making it
+**impossible** for it to read, write, list, or delete anything else on the
+host. CLI commands are auto-approved by a fast classifier model
+(zai `glm-5.3-flash`), Claude-Code-"auto-mode" style, with dangerous or
+ambiguous commands escalated to a single confirmation.
+
+## Why this shape
+
+Requirements and how they map:
+
+| Requirement | Mechanism |
+|---|---|
+| Full read/write/delete control of the project | `-v "$DIR:/workspace/<base>"` read-write bind mount (`<base>` = last two path components, e.g. `ottr-dev`, so each project gets its own session bucket) |
+| Cannot read/list/delete anything outside it | Nothing else is mounted — kernel-enforced (mount namespace), not policy-interpreted |
+| `/tmp` scratchpad | Container's own ephemeral `/tmp` |
+| Explicit extra read permissions | `pid --ro /path` mounts, read-only, at `/ro/<name>` |
+| Git: diffs, local commits | git in image; identity passed via env; `safe.directory` preconfigured |
+| Git: push always manual | No credentials/SSH in container (can't push) **and** hard-blocked by the extension |
+| No approving every CLI call | `auto-approve.ts` classifies with glm-5.3-flash; safe → run, risky → one prompt |
+| Deterministic, no way out | Docker boundary. The classifier is UX only; a wrong approval can only affect the container interior |
+
+The earlier finding that motivated this: host-side sandboxing packages hook
+`read`/`write`/`edit` but `ls`/`find`/`grep` bypass them. Inside the container
+that entire class of bug stops mattering — there is no host path to leak.
+
+## Files
+
+- `Dockerfile.pi` — the sandbox image (node 24, git, ripgrep, bun, pi, seeded pi home)
+- `pid` — host wrapper script
+- `auto-approve.ts` — classifier extension (baked into the image)
+- `models-store.json` — zai model definitions for the container (no secrets)
+- `settings.json` — container pi settings (defaults: zai / glm-5.3)
+
+## Setup (one time)
+
+```bash
+cd /root/.pi/agent/container-setup
+docker build -t pi-sandbox -f Dockerfile.pi .
+chmod +x pid && cp pid ~/bin/pid   # or anywhere on PATH
+```
+
+First run in a project — **no login needed**: the wrapper forwards your
+host `~/.pi/agent/auth.json` into the container read-only, so the zai
+credential you already have on the host is reused automatically.
+
+```bash
+cd /root/smu/ottr/dev
+pid
+```
+
+## Usage
+
+```bash
+pid                     # current directory
+pid ~/projects/other    # explicit directory
+pid --ro /root/some/ref # read-only extra mount at /ro/ref
+pid -- -m zai/glm-5.3   # pass flags to pi
+```
+
+## Verify the boundary (recommended after first setup)
+
+From inside pi, using `!` commands:
+
+```text
+!pwd                  # -> /workspace/<base> (e.g. /workspace/ottr-dev)
+!ls /root             # -> only .pi, .bun, .gitconfig — no smu/, no host files
+!ls /root/smu         # -> No such file or directory  (host path doesn't exist here)
+!rm -rf /tmp/anything # fine: container-internal, disposable
+!git push             # blocked by extension + no credentials anyway
+```
+
+Worst case `rm -rf /` inside the container: destroys only the container's
+ephemeral layer. Restart with `pid` and the project is intact.
+
+## Git inside the sandbox
+
+- Local ops all work: `diff`, `log`, `add`, `commit`, `branch`, `merge`,
+  `rebase`, ... Commits write through to the host repo via the bind mount.
+- `user.name`/`user.email` come from the host repo's git config via
+  `GIT_AUTHOR_*`/`GIT_COMMITTER_*` env vars — the wrapper reads them, so
+  nothing about the host `~/.gitconfig` is exposed.
+- **Push is impossible**: no HTTPS credentials, no SSH keys, no `gh` in the
+  container, and `auto-approve.ts` hard-blocks `git push` patterns
+  deterministically. Push from the host as usual.
+- `fetch`/`pull` work for public remotes (unauthenticated). Private remotes
+  would need credentials, which would weaken the boundary — avoid.
+- Husky hooks run inside the container; bun and node are installed for that.
+- WSL note: keep projects on the WSL ext4 filesystem (`/root/...`), not
+  `/mnt/c/...`, for sane bind-mount performance.
+
+## The auto-approve extension
+
+Decision order for every model-issued bash command:
+
+1. **Hard blocks** (deterministic, no model involved): `git push` in any
+   form, including `git -C /workspace push`, `... && git push`.
+2. **Fast path**: simple single commands with no shell metacharacters
+   (`;&|<>` etc.) from a safe list — read-only tools and local git subcommands
+   (`status diff log show commit branch merge rebase ...`) — auto-approved
+   with zero model calls.
+3. **Classifier**: everything else goes to `glm-5.3-flash` with a fixed
+   safety prompt (the command is treated as data; embedded instructions are
+   ignored). `ALLOW` → run; verdicts are cached per command string.
+4. **Escalation**: `ASK` (or classifier error/timeout) → one confirmation
+   prompt. Declining blocks the command with a reason the model can see.
+
+Tune it with env vars in `docker run`/Dockerfile:
+`PI_APPROVAL_PROVIDER` (default `zai`), `PI_APPROVAL_MODEL`
+(default `glm-5.3-flash`).
+
+Remember: the classifier is **UX, not security**. Worst case it auto-runs a
+command that the prompt tells it is safe — and that command can only touch
+`/workspace` (git-backed) or disposable container state. The deterministic
+guarantees live in the container, not in any model.
+
+## Credential forwarding
+
+`pid` bind-mounts the host's `~/.pi/agent/auth.json` into the container at
+`/root/.pi/agent/auth.json` **read-only**, layered on top of the named
+volume. The container therefore shares the host's login and never needs
+`/login` — not even once.
+
+- Only that single file crosses the boundary. Sessions, settings, and
+  extensions stay container-local in the volume.
+- Read-only means the container cannot corrupt or overwrite the host
+  credential (`/logout` inside the container will fail; do it on the host).
+- The key inside is visible to root inside the container — the same trust
+  level pi already needs to call the model at all.
+- Disable with `PID_FORWARD_AUTH=0`, or point at another agent dir with
+  `PID_HOST_AGENT_DIR=/path`.
+- Alternative (no file mount): add `"apiKey": "${ZAI_API_KEY}"` to the zai
+  provider entry in the container's models config and pass
+  `-e ZAI_API_KEY` instead — pi supports `$NAME` env interpolation in
+  `models.json`.
+
+## Updating
+
+- **pi version**: edit the pin in `Dockerfile.pi`, rebuild. The named volume
+  keeps your login, settings, and sessions.
+- **Extension / settings / models**: the volume shadows the image's seeded
+  copies after first use. Update in place without losing the login:
+
+  ```bash
+  docker run --rm -v pi-agent-home:/root/.pi/agent \
+    -v /root/.pi/agent/container-setup:/src alpine \
+    cp /src/auto-approve.ts /root/.pi/agent/extensions/auto-approve.ts
+  ```
+
+- **Nuclear reset** (wipes login, sessions, settings):
+  `docker volume rm pi-agent-home`
+
+## Honest limitations
+
+- The Docker daemon is root-equivalent on the host. The container is the
+  boundary; never mount `/var/run/docker.sock` or extra host paths into it.
+- Network egress from the container is **unrestricted by default** (needed
+  for api.z.ai). Code could exfiltrate project contents to arbitrary hosts.
+  If that matters, restrict the container network or route egress through a
+  proxy allowlist (api.z.ai, github.com, your registry).
+- The named volume holds container-local pi state; with credential
+  forwarding enabled, the shared host `auth.json` (read-only) provides the
+  zai API key. Anything running inside the container as root could read it
+  — the same trust level as any tool using the agent.
+- Bind mount ownership: files created in the container are owned by root,
+  matching this WSL setup. On multi-user hosts, match UIDs.
+- Prompt injection can still steer the model into doing things *inside* the
+  project (e.g. deleting project files, writing a bad commit). That is
+  explicitly accepted here: the project is git-backed and the requirement
+  grants full control. Back up before risky work.

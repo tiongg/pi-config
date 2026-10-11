@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# pid — run pi inside a sandboxed container with a project directory mounted.
+#
+# Usage:
+#   pid                     sandbox the current directory
+#   pid ~/projects/foo      sandbox that directory
+#   pid --ro /some/path     additionally expose /some/path READ-ONLY at /ro/<name>
+#   pid -- -m zai/glm-5.3   pass arguments through to pi (after `--`)
+#
+# Environment overrides:
+#   PID_IMAGE       docker image  (default: pi-sandbox)
+#   PID_VOLUME      named volume  (default: pi-agent-home)
+#   PID_FORWARD_AUTH 1/0: forward the host's ~/.pi/agent/auth.json into the
+#                   container read-only so no /login is ever needed (default: 1)
+#   PID_HOST_AGENT_DIR  host pi agent dir (default: $HOME/.pi/agent)
+#
+# Deterministic boundary (kernel-enforced by Docker's mount namespace):
+#   <DIR>      -> /workspace/<base>   read-write, full control (git-backed)
+#               <base> = last two path components (e.g. /root/smu/ottr/dev
+#               -> /workspace/ottr-dev) so each project gets its own session
+#               bucket under the shared pi volume
+#   volume     -> /root/.pi/agent     container-local pi home (creds/sessions)
+#   /ro/*      -> optional read-only mounts (explicit extra permissions)
+# Nothing else on the host exists from inside the container. /tmp is the
+# container's own ephemeral scratch space.
+set -euo pipefail
+
+IMAGE="${PID_IMAGE:-pi-sandbox}"
+VOLUME="${PID_VOLUME:-pi-agent-home}"
+
+DIR="$PWD"
+RO=()
+PI_ARGS=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ro)
+      [[ $# -ge 2 ]] || { echo "pid: --ro needs a path" >&2; exit 1; }
+      SRC="$(cd "$2" && pwd)"
+      RO+=(-v "$SRC:/ro/$(basename "$SRC"):ro")
+      shift 2
+      ;;
+    --)
+      shift
+      PI_ARGS=("$@")
+      break
+      ;;
+    -*)
+      echo "pid: unknown flag: $1 (use -- to pass flags to pi)" >&2
+      exit 1
+      ;;
+    *)
+      DIR="$1"
+      shift
+      ;;
+  esac
+done
+
+[[ -d "$DIR" ]] || { echo "pid: not a directory: $DIR" >&2; exit 1; }
+DIR="$(cd "$DIR" && pwd)"
+
+# Container mount point derived from the last two path components
+# (/root/smu/ottr/dev -> /workspace/ottr-dev). Sessions group by cwd inside
+# the container, so distinct mount points give each project its own session
+# bucket even though every project shares the pi volume.
+BASE="$(basename "$DIR")"
+PARENT="$(basename "$(dirname "$DIR")")"
+[[ -n "$PARENT" && "$PARENT" != "/" ]] && BASE="$PARENT-$BASE"
+
+# Carry the host's git identity for this repo into the container so local
+# commits work. Credentials are deliberately NOT carried: without them,
+# pushing from inside the container is impossible.
+NAME="$(git -C "$DIR" config user.name || true)"
+EMAIL="$(git -C "$DIR" config user.email || true)"
+ENV_ARGS=()
+[[ -n "$NAME"  ]] && ENV_ARGS+=(-e "GIT_AUTHOR_NAME=$NAME"  -e "GIT_COMMITTER_NAME=$NAME")
+[[ -n "$EMAIL" ]] && ENV_ARGS+=(-e "GIT_AUTHOR_EMAIL=$EMAIL" -e "GIT_COMMITTER_EMAIL=$EMAIL")
+
+# Forward the host's pi credentials (read-only) so the container never needs
+# /login. Only this single file is exposed from the host agent directory; the
+# rest (sessions, settings, extensions) stays container-local in the volume.
+# Set PID_FORWARD_AUTH=0 to disable.
+AUTH_MOUNT=()
+HOST_AGENT_DIR="${PID_HOST_AGENT_DIR:-$HOME/.pi/agent}"
+if [[ "${PID_FORWARD_AUTH:-1}" == "1" && -f "$HOST_AGENT_DIR/auth.json" ]]; then
+  AUTH_MOUNT+=(-v "$HOST_AGENT_DIR/auth.json:/root/.pi/agent/auth.json:ro")
+fi
+
+exec docker run --rm -it \
+  "${ENV_ARGS[@]}" \
+  -v "$DIR:/workspace/$BASE" \
+  -v "$VOLUME:/root/.pi/agent" \
+  "${AUTH_MOUNT[@]}" \
+  "${RO[@]}" \
+  -w "/workspace/$BASE" \
+  "$IMAGE" "${PI_ARGS[@]}"

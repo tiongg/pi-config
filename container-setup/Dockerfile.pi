@@ -1,0 +1,41 @@
+# pi sandbox image — the deterministic host boundary.
+#
+# What a running container can see of the host:
+#   /workspace       -> bind-mounted project directory (read-write, full control)
+#   /root/.pi/agent  -> named volume `pi-agent-home` (container-local pi home)
+#   /ro/*            -> optional read-only mounts added by the `pid` wrapper
+# Everything else is container-internal and disposable.
+#
+# Build (from this directory):
+#   docker build -t pi-sandbox -f Dockerfile.pi .
+
+FROM node:24-bookworm-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash ca-certificates git ripgrep curl unzip procps \
+ && rm -rf /var/lib/apt/lists/*
+
+# bun — project tooling (e.g. husky hooks in the ottr repo)
+ENV BUN_INSTALL=/root/.bun
+RUN curl -fsSL https://bun.sh/install | bash \
+ && ln -s /root/.bun/bin/bun /usr/local/bin/bun \
+ && ln -s /root/.bun/bin/bunx /usr/local/bin/bunx
+
+# pi itself (pinned; bump the version and rebuild to upgrade)
+RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.1.0
+
+# Seed the pi agent home. On the FIRST run of a fresh named volume, Docker
+# copies these files into the volume; after that the volume wins. To re-seed,
+# copy files into the volume directly (see README) or delete the volume.
+COPY models-store.json /root/.pi/agent/models-store.json
+COPY settings.json     /root/.pi/agent/settings.json
+COPY auto-approve.ts   /root/.pi/agent/extensions/auto-approve.ts
+
+# git: trust the mounted workspace and any read-only reference mounts
+RUN git config --global --add safe.directory /workspace \
+ && git config --global --add safe.directory '*' \
+ && git config --global init.defaultBranch main
+
+WORKDIR /workspace
+ENTRYPOINT ["pi"]
