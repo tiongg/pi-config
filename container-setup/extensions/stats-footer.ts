@@ -152,16 +152,20 @@ async function fetchZaiQuotaReport(): Promise<ZaiQuotaReport> {
   const body = (await res.json()) as any;
   const limits: any[] = body?.data?.limits ?? [];
   const win = limits.find((l) => l?.type === "TOKENS_LIMIT");
-  if (
-    typeof win?.percentage !== "number" ||
-    typeof win?.nextResetTime !== "number"
-  ) {
-    throw new Error("unexpected quota response shape");
-  }
   const period = limits.find((l) => l?.type === "TIME_LIMIT");
+  // On a fresh window (no usage yet) the API may report percentage as null
+  // and omit nextResetTime; treat that as 0% and reuse the period reset time.
+  const percent = typeof win?.percentage === "number" ? win.percentage : 0;
+  const resetAt =
+    typeof win?.nextResetTime === "number"
+      ? win.nextResetTime
+      : typeof period?.nextResetTime === "number"
+        ? period.nextResetTime
+        : null;
+  if (resetAt === null) throw new Error("unexpected quota response shape");
   return {
     level: typeof body?.data?.level === "string" ? body.data.level : "?",
-    window: { percent: win.percentage, resetAt: win.nextResetTime },
+    window: { percent, resetAt },
     period:
       period && typeof period.percentage === "number"
         ? {
