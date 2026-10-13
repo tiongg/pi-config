@@ -31,3 +31,4 @@ Thumbs.db
 tmp/
 
 install/
+.playwright-mcp/
