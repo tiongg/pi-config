@@ -3,6 +3,10 @@
 # (sessions, install/, npm/) never enter the build context at all.
 *
 !mcp.json
+!container-settings.json
 !models-store.json
 !extensions
 !extensions/**
+!container-setup
+container-setup/*
+!container-setup/entrypoint.sh

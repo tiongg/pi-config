@@ -24,6 +24,10 @@
 #                   for host services listening on loopback alone; it is a
 #                   weaker boundary (see README)
 #
+# Also sets NPM_CONFIG_CACHE inside the volume so `npx -y pkg@latest` MCP
+# servers (playwright) reuse the downloaded package across boots instead of
+# re-fetching ~20MB through the ephemeral container layer every start.
+#
 # Deterministic boundary (kernel-enforced by Docker's mount namespace):
 #   <DIR>      -> /workspace/<base>   read-write, full control (git-backed)
 #               <base> = last two path components (e.g. /root/smu/ottr/dev
@@ -136,6 +140,7 @@ fi
 
 exec docker run --rm -it \
   "${ENV_ARGS[@]}" \
+  -e "NPM_CONFIG_CACHE=/root/.pi/agent/npm-cache" \
   "${NET_ARGS[@]}" \
   -v "$DIR:/workspace/$BASE" \
   -v "$VOLUME:/root/.pi/agent" \

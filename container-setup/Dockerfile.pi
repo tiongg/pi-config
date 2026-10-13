@@ -50,5 +50,10 @@ RUN git config --global --add safe.directory /workspace \
  && git config --global --add safe.directory '*' \
  && git config --global init.defaultBranch main
 
+# Pre-warm the agent volume's package tree before the TUI starts (see
+# entrypoint.sh), then exec pi. ENTRYPOINT used to be ["pi"] directly.
+COPY container-setup/entrypoint.sh /usr/local/bin/pi-entrypoint
+RUN chmod +x /usr/local/bin/pi-entrypoint
+
 WORKDIR /workspace
-ENTRYPOINT ["pi"]
+ENTRYPOINT ["pi-entrypoint"]

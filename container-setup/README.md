@@ -47,7 +47,15 @@ there, docker machinery stays in `container-setup/`.
   config; `pid` live-mounts these into the container (see Config sync)
 - `container-setup/Dockerfile.pi` — the sandbox image (node 24, git,
   ripgrep, bun, pi, seeded pi home). Build context is the **repo root**.
-- `container-setup/pid` — host wrapper script
+- `container-setup/entrypoint.sh` — image entrypoint: pre-warms the agent
+  volume's package tree into the page cache, then `exec pi`. pi-subagents
+  schedules a synchronous ESM preload (~4-5MB) one second after session
+  start; on a cold container that freezes the TUI mid-interaction. Warming
+  first moves the IO ahead of the first paint.
+- `container-setup/pid` — host wrapper script. Also sets
+  `NPM_CONFIG_CACHE` inside the volume so `npx -y pkg@latest` MCP servers
+  (playwright) reuse the downloaded package across boots instead of
+  re-fetching ~20MB through the ephemeral layer every start.
 - `container-setup/pibuild` — host script: rebuild the image, optionally
   re-seed the volume's extensions
 - `container-setup/Dockerfile.pi.dockerignore` — keeps the build context
