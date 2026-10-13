@@ -40,15 +40,10 @@ ENV PI_AUTO_APPROVE=1
 # edits never need a rebuild or re-sync. settings.json is seeded inline (not
 # from the repo root copy) because the host's settings load host-only packages
 # (pi-sandbox, pi-permission-system) that are wrong inside Docker.
-COPY models-store.json /root/.pi/agent/models-store.json
-COPY mcp.json          /root/.pi/agent/mcp.json
-COPY extensions/       /root/.pi/agent/extensions/
-RUN printf '%s\n' \
-      '{' \
-      '  "defaultProvider": "zai",' \
-      '  "defaultModel": "glm-5.3",' \
-      '  "packages": ["npm:pi-subagents"]' \
-      '}' > /root/.pi/agent/settings.json
+COPY models-store.json          /root/.pi/agent/models-store.json
+COPY mcp.json                   /root/.pi/agent/mcp.json
+COPY extensions/                /root/.pi/agent/extensions/
+COPY container-settings.json    /root/.pi/agent/settings.json
 
 # git: trust the mounted workspace and any read-only reference mounts
 RUN git config --global --add safe.directory /workspace \

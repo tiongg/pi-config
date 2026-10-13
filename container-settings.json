@@ -1,0 +1,5 @@
+{
+  "defaultProvider": "zai",
+  "defaultModel": "glm-5.3",
+  "packages": ["npm:pi-subagents"]
+}
