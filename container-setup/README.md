@@ -163,6 +163,20 @@ volume. The container therefore shares the host's login and never needs
   `-e ZAI_API_KEY` instead — pi supports `$NAME` env interpolation in
   `models.json`.
 
+## Reaching host ports from the sandbox
+
+`pid` passes `--add-host host.docker.internal:host-gateway`, so services
+running on the host are reachable from inside the container at
+`host.docker.internal:<port>` (e.g. `curl http://host.docker.internal:3000`).
+
+- Host services must listen on a non-loopback address (`0.0.0.0`, or the
+  bridge IP `172.17.0.1`). Services bound to `127.0.0.1` only are not
+  reachable through the alias.
+- For loopback-only services, run `PID_NETWORK=host pid`. That shares the
+  host network namespace: container processes can then reach every
+  host-local service and bind host ports. Treat it as a per-run exception,
+  not a default.
+
 ## Updating
 
 - **pi version**: edit the pin in `Dockerfile.pi`, rebuild (`pibuild`). The named volume
@@ -184,8 +198,9 @@ volume. The container therefore shares the host's login and never needs
   boundary; never mount `/var/run/docker.sock` or extra host paths into it.
 - Network egress from the container is **unrestricted by default** (needed
   for api.z.ai). Code could exfiltrate project contents to arbitrary hosts.
-  If that matters, restrict the container network or route egress through a
-  proxy allowlist (api.z.ai, github.com, your registry).
+  Host ports are likewise reachable at `host.docker.internal` (previous
+  section). If that matters, restrict the container network or route egress
+  through a proxy allowlist (api.z.ai, github.com, your registry).
 - The named volume holds container-local pi state; with credential
   forwarding enabled, the shared host `auth.json` (read-only) provides the
   zai API key. Anything running inside the container as root could read it
