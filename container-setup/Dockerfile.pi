@@ -2,12 +2,15 @@
 #
 # What a running container can see of the host:
 #   /workspace       -> bind-mounted project directory (read-write, full control)
-#   /root/.pi/agent  -> named volume `pi-agent-home` (container-local pi home)
+#   /root/.pi/agent  -> named volume `pi-agent-home` (container-local pi home),
+#                       with config files live-mounted on top by the `pid`
+#                       wrapper (mcp.json, skills/, extensions/, system prompts)
 #   /ro/*            -> optional read-only mounts added by the `pid` wrapper
 # Everything else is container-internal and disposable.
 #
-# Build (from this directory):
-#   docker build -t pi-sandbox -f Dockerfile.pi .
+# Build (from the REPO ROOT, not this directory):
+#   docker build -t pi-sandbox -f container-setup/Dockerfile.pi .
+# or just run `pibuild`, which uses the right context.
 
 FROM node:24-bookworm-slim
 
@@ -26,13 +29,26 @@ RUN curl -fsSL https://bun.sh/install | bash \
 # pi itself (pinned; bump the version and rebuild to upgrade)
 RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.1.0
 
+# Enable the auto-approve extension: it is inert unless this is set, so the
+# shared agent dir can load the same file on the host without ever
+# auto-approving anything there.
+ENV PI_AUTO_APPROVE=1
+
 # Seed the pi agent home. On the FIRST run of a fresh named volume, Docker
-# copies these files into the volume; after that the volume wins. To re-seed,
-# copy files into the volume directly (see README) or delete the volume.
+# copies these files into the volume; after that the volume wins — and at
+# runtime `pid` live-mounts the host's copies over them anyway, so day-to-day
+# edits never need a rebuild or re-sync. settings.json is seeded inline (not
+# from the repo root copy) because the host's settings load host-only packages
+# (pi-sandbox, pi-permission-system) that are wrong inside Docker.
 COPY models-store.json /root/.pi/agent/models-store.json
-COPY settings.json     /root/.pi/agent/settings.json
 COPY mcp.json          /root/.pi/agent/mcp.json
 COPY extensions/       /root/.pi/agent/extensions/
+RUN printf '%s\n' \
+      '{' \
+      '  "defaultProvider": "zai",' \
+      '  "defaultModel": "glm-5.3",' \
+      '  "packages": ["npm:pi-subagents"]' \
+      '}' > /root/.pi/agent/settings.json
 
 # git: trust the mounted workspace and any read-only reference mounts
 RUN git config --global --add safe.directory /workspace \

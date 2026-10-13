@@ -1,0 +1,8 @@
+# The build context is the repo root (the shared pi agent dir). Keep only
+# what the Dockerfile COPYs, so secrets (auth.json) and local state
+# (sessions, install/, npm/) never enter the build context at all.
+*
+!mcp.json
+!models-store.json
+!extensions
+!extensions/**

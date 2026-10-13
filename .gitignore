@@ -13,17 +13,13 @@ trust.json
 
 # Pi runtime files (created when this repo is ~/.pi/agent/)
 git/
-models-store.json
 mcp-cache.json
 mcp-npx-cache.json
 run-history.jsonl
 session-manager-config.toml
 
-# Extension dependencies (install locally)
-extensions/*/node_modules/
-
-# Test dependencies (container-setup)
-container-setup/node_modules/
+# Dependencies (test devDependency, installed locally)
+node_modules/
 
 # OS files
 .DS_Store
@@ -32,3 +28,4 @@ tmp/
 
 install/
 .playwright-mcp/
+models-store.json

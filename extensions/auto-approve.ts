@@ -22,6 +22,10 @@
  * Configure via env vars (in the Dockerfile or `docker run -e`):
  *   PI_APPROVAL_PROVIDER  (default "zai")
  *   PI_APPROVAL_MODEL     (default "glm-5.3-flash")
+ *
+ * Activation: inert unless PI_AUTO_APPROVE=1 (set in the sandbox image).
+ * The shared agent dir also loads this file on the host, where the Docker
+ * boundary does not exist - there it must never auto-approve anything.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -163,6 +167,10 @@ export async function classify(
 }
 
 export default function (pi: ExtensionAPI) {
+	// Only activate inside the sandbox image. Loading is harmless elsewhere,
+	// but auto-approving without the container boundary would be unsound.
+	if (process.env.PI_AUTO_APPROVE !== "1") return;
+
 	pi.on("tool_call", async (event, ctx) => {
 		// Only gate model-issued shell commands. User-typed `!` commands go
 		// through user_bash and are not classified (the user ran them directly).

@@ -27,27 +27,39 @@ that entire class of bug stops mattering — there is no host path to leak.
 
 ## Files
 
-- `Dockerfile.pi` — the sandbox image (node 24, git, ripgrep, bun, pi, seeded pi home)
-- `pid` — host wrapper script
-- `pibuild` — host script: rebuild the image, optionally re-seed the volume's extensions
-- `extensions/` — extensions baked into the image (`auto-approve.ts` classifier,
-  `clear.ts`, `stats-footer.ts`)
+The repo root doubles as the host's `~/.pi/agent`: shared pi config lives
+there, docker machinery stays in `container-setup/`.
+
+- `extensions/` — pi extensions shared by host and container (`auto-approve.ts`
+  classifier, `clear.ts`, `stats-footer.ts`, `step-panel.ts`). auto-approve is
+  inert outside the sandbox image (gated on `PI_AUTO_APPROVE=1`).
 - `tests/` — unit tests for the extensions (node:test, zero runtime deps;
-  never loaded by pi - keep test files out of `extensions/`, since pi loads
-  every `.ts` file there and `pibuild --sync` copies the whole directory
-  into the volume)
+  keep test files out of `extensions/`, since pi loads every `.ts` file there
+  and the whole directory is mounted into the container)
 - `package.json` — test scripts plus an optional
   `@earendil-works/pi-coding-agent` devDependency pinned to the image's pi
   version for editor types; nothing here enters the Docker image
-- `models-store.json` — zai model definitions for the container (no secrets)
-- `settings.json` — container pi settings (defaults: zai / glm-5.3)
+- `models-store.json` — zai model definitions (no secrets); seeded into
+  fresh volumes by the image. Gitignored local state: it also exists only
+  on machines where pi has run, so a fresh clone needs a copy (or one `pi`
+  run to regenerate it) before `pibuild`
+- `mcp.json`, `skills/`, `AGENTS.md`, `SYSTEM.md`, ... — regular agent-dir
+  config; `pid` live-mounts these into the container (see Config sync)
+- `container-setup/Dockerfile.pi` — the sandbox image (node 24, git,
+  ripgrep, bun, pi, seeded pi home). Build context is the **repo root**.
+- `container-setup/pid` — host wrapper script
+- `container-setup/pibuild` — host script: rebuild the image, optionally
+  re-seed the volume's extensions
+- `container-setup/Dockerfile.pi.dockerignore` — keeps the build context
+  down to exactly what the Dockerfile COPYs (no auth.json, sessions, ...)
 
 ## Setup (one time)
 
 ```bash
-cd /root/.pi/agent/container-setup
-docker build -t pi-sandbox -f Dockerfile.pi .
-chmod +x pid pibuild && cp pid pibuild ~/bin/   # or anywhere on PATH
+cd ~/.pi/agent
+docker build -t pi-sandbox -f container-setup/Dockerfile.pi .   # or run pibuild
+chmod +x container-setup/pid container-setup/pibuild
+cp container-setup/pid container-setup/pibuild ~/bin/   # or anywhere on PATH
 ```
 
 First run in a project — **no login needed**: the wrapper forwards your
@@ -75,8 +87,7 @@ Zero runtime dependencies: Node 24 runs the TypeScript tests natively, and
 installed pi package the same way pi's own extension loader does.
 
 ```bash
-cd container-setup
-npm test    # node --import ./tests/pi-alias.mjs --test tests/
+npm test    # from the repo root: node --import ./tests/pi-alias.mjs --test tests/
 ```
 
 (Works without `npm install`; installing the devDependency only adds editor
@@ -136,12 +147,39 @@ Decision order for every model-issued bash command:
 
 Tune it with env vars in `docker run`/Dockerfile:
 `PI_APPROVAL_PROVIDER` (default `zai`), `PI_APPROVAL_MODEL`
-(default `glm-5.3-flash`).
+(default `glm-5.3-flash`). It only activates when `PI_AUTO_APPROVE=1`
+(set in the sandbox image); the shared `extensions/` dir also loads on the
+host, where the extension stays inert on purpose.
 
 Remember: the classifier is **UX, not security**. Worst case it auto-runs a
 command that the prompt tells it is safe — and that command can only touch
 `/workspace` (git-backed) or disposable container state. The deterministic
 guarantees live in the container, not in any model.
+
+## Config sync (host -> container)
+
+`pid` live-mounts agent-dir config from the host agent dir (default
+`~/.pi/agent`, i.e. this repo) over the volume's stale seeded copies, the
+same layering trick as the auth forward: `mcp.json`, `SYSTEM.md`,
+`APPEND_SYSTEM.md`, `AGENTS.md`, `skills/`, `extensions/`, `prompts/`,
+`themes/`, `keybindings.json`, `models.json` (missing entries are skipped).
+
+- **Read-write by default**: host edits show up immediately (`/reload`
+  inside pi), and container-side writes (e.g. `pi mcp add`) persist to the
+  host copy. Nothing needs to be copied around ever again.
+- **settings.json and models-store.json are deliberately not synced**: the
+  host settings load `pi-sandbox`/`pi-permission-system` (OS-level host
+  packages that must not run inside Docker), and the models store carries
+  update-check timestamps both sides write. The volume keeps its own; fresh
+  volumes are seeded by the image. Override with `PID_SYNC_PATHS` if you
+  disagree.
+- Caveat: single-file bind mounts pin the inode. If an editor replaces the
+  host file (rename + write, as `sed -i`/vim do) while a container runs, the
+  running container keeps the old copy until the next `pid`. Directory
+  mounts (`skills/`, `extensions/`, ...) see edits immediately.
+- Controls: `PID_SYNC=0` disables, `PID_SYNC_RO=1` mounts config read-only,
+  `PID_SYNC_PATHS="..."` overrides the list, `PID_HOST_AGENT_DIR` points at
+  the source dir (same variable the auth forward uses).
 
 ## Credential forwarding
 
@@ -150,8 +188,8 @@ guarantees live in the container, not in any model.
 volume. The container therefore shares the host's login and never needs
 `/login` — not even once.
 
-- Only that single file crosses the boundary. Sessions, settings, and
-  extensions stay container-local in the volume.
+- Besides the config sync above, container-local state stays in the volume:
+  sessions, settings, and the models store never cross the boundary.
 - Read-only means the container cannot corrupt or overwrite the host
   credential (`/logout` inside the container will fail; do it on the host).
 - The key inside is visible to root inside the container — the same trust
@@ -183,7 +221,10 @@ running on the host are reachable from inside the container at
   keeps your login, settings, and sessions. Keep the `@earendil-works/pi-coding-agent`
   devDependency in `package.json` in sync with the same pin so tests keep resolving.
 - **Extension / settings / models**: the volume shadows the image's seeded
-  copies after first use. Update extensions in place without losing the login:
+  copies after first use - except that `pid` live-mounts extensions,
+  mcp.json, skills, and system prompts from the host agent dir anyway (see
+  Config sync), so day-to-day edits need neither `--sync` nor a rebuild.
+  With `PID_SYNC=0`, update the volume's extensions directly:
 
   ```bash
   pibuild --sync   # rebuild image + cp extensions/ into the volume
@@ -204,7 +245,10 @@ running on the host are reachable from inside the container at
 - The named volume holds container-local pi state; with credential
   forwarding enabled, the shared host `auth.json` (read-only) provides the
   zai API key. Anything running inside the container as root could read it
-  — the same trust level as any tool using the agent.
+  — the same trust level as any tool using the agent. The config sync
+  mounts are read-write, so container code could also modify host config
+  files — they are git-backed, but treat edits you did not make
+  skeptically.
 - Bind mount ownership: files created in the container are owned by root,
   matching this WSL setup. On multi-user hosts, match UIDs.
 - Prompt injection can still steer the model into doing things *inside* the

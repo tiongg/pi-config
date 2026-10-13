@@ -36,7 +36,10 @@
  * tick. A failed fetch keeps the last data (dim, `*` marker); the failure
  * logs once per streak, then stays quiet. The bar hides when the provider
  * is not zai or no fetch ever succeeded. /glm-usage prints both quota
- * windows and the plan level.
+ * windows and the plan level. With no usage in the current window the API
+ * omits the window reset time; the bar then shows 0% without a countdown
+ * (the next request starts a fresh window) - it must not borrow the
+ * monthly period reset.
  *
  * The pwd line shows only the last cwd segment and git branch (near-white,
  * session name dim); the model name and thinking level are near-white;
@@ -109,13 +112,13 @@ function formatClock(ms: number): string {
 interface QuotaInfo {
   /** Percent of the 5-hour usage window consumed. */
   percent: number;
-  /** Epoch ms when the window resets. */
-  resetAt: number;
+  /** Epoch ms when the window resets; null when no window is active. */
+  resetAt: number | null;
 }
 
 interface ZaiQuotaReport {
   level: string;
-  window: { percent: number; resetAt: number };
+  window: { percent: number; resetAt: number | null };
   period: {
     percent: number;
     used: number | null;
@@ -149,20 +152,22 @@ async function fetchZaiQuotaReport(): Promise<ZaiQuotaReport> {
     signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) throw new Error(`quota endpoint returned HTTP ${res.status}`);
-  const body = (await res.json()) as any;
+  return parseZaiQuotaBody(await res.json());
+}
+
+/** Parse the /usage/quota/limit response body into a ZaiQuotaReport. */
+export function parseZaiQuotaBody(body: any): ZaiQuotaReport {
   const limits: any[] = body?.data?.limits ?? [];
   const win = limits.find((l) => l?.type === "TOKENS_LIMIT");
   const period = limits.find((l) => l?.type === "TIME_LIMIT");
-  // On a fresh window (no usage yet) the API may report percentage as null
-  // and omit nextResetTime; treat that as 0% and reuse the period reset time.
+  if (!win && !period) throw new Error("unexpected quota response shape");
+  // On a fresh window (no usage yet, e.g. the session idled across a
+  // reset) the API reports percentage as null and omits nextResetTime:
+  // percent is 0 and resetAt null. Never fall back to the period (monthly)
+  // reset here - that would show a ~720h countdown on the 5h window.
   const percent = typeof win?.percentage === "number" ? win.percentage : 0;
   const resetAt =
-    typeof win?.nextResetTime === "number"
-      ? win.nextResetTime
-      : typeof period?.nextResetTime === "number"
-        ? period.nextResetTime
-        : null;
-  if (resetAt === null) throw new Error("unexpected quota response shape");
+    typeof win?.nextResetTime === "number" ? win.nextResetTime : null;
   return {
     level: typeof body?.data?.level === "string" ? body.data.level : "?",
     window: { percent, resetAt },
@@ -224,7 +229,11 @@ function quotaBarText(theme: Theme): string {
   const filled = Math.min(width, Math.round((percent / 100) * width));
   const bar = `${"▮".repeat(filled)}${"▯".repeat(width - filled)}`;
   const color = percent >= 80 ? "error" : percent >= 50 ? "warning" : "success";
-  const text = `${bar} ${percent}% ${formatClock(resetAt)} (${formatRemaining(resetAt)})`;
+  const countdown =
+    resetAt === null
+      ? ""
+      : ` ${formatClock(resetAt)} (${formatRemaining(resetAt)})`;
+  const text = `${bar} ${percent}%${countdown}`;
   return quotaStale ? theme.fg("dim", `${text}*`) : theme.fg(color, text);
 }
 
@@ -591,7 +600,9 @@ export default function statsFooterExtension(pi: ExtensionAPI) {
         const w = report.window;
         const lines = [
           `GLM plan: ${report.level}`,
-          `5h window: ${w.percent}% used, resets ${formatClock(w.resetAt)} (${formatRemaining(w.resetAt)})`,
+          w.resetAt === null
+            ? `5h window: ${w.percent}% used (no active window)`
+            : `5h window: ${w.percent}% used, resets ${formatClock(w.resetAt)} (${formatRemaining(w.resetAt)})`,
         ];
         const p = report.period;
         if (p) {

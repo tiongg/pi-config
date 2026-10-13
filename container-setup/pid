@@ -13,6 +13,13 @@
 #   PID_FORWARD_AUTH 1/0: forward the host's ~/.pi/agent/auth.json into the
 #                   container read-only so no /login is ever needed (default: 1)
 #   PID_HOST_AGENT_DIR  host pi agent dir (default: $HOME/.pi/agent)
+#   PID_SYNC        1/0: live-mount agent-dir config (mcp.json, system
+#                   prompts, skills/, extensions/, ...) from the host agent
+#                   dir over the volume's copies (default: 1)
+#   PID_SYNC_RO     1/0: mount that config read-only instead of read-write
+#                   (default: 0 = read-write, container writes persist to host)
+#   PID_SYNC_PATHS  space-separated list overriding which agent-dir entries
+#                   get mounted (see the SYNC_MOUNT block below for default)
 #   PID_NETWORK     'host' to share the host network namespace. Needed only
 #                   for host services listening on loopback alone; it is a
 #                   weaker boundary (see README)
@@ -22,7 +29,8 @@
 #               <base> = last two path components (e.g. /root/smu/ottr/dev
 #               -> /workspace/ottr-dev) so each project gets its own session
 #               bucket under the shared pi volume
-#   volume     -> /root/.pi/agent     container-local pi home (creds/sessions)
+#   volume     -> /root/.pi/agent     container-local pi home (creds/sessions),
+#               with host config live-mounted on top (see SYNC_MOUNT)
 #   /ro/*      -> optional read-only mounts (explicit extra permissions)
 #   host.docker.internal -> the docker bridge gateway: host ports are
 #               reachable at host.docker.internal:<port> (see NET_ARGS)
@@ -82,13 +90,35 @@ ENV_ARGS=()
 [[ -n "$EMAIL" ]] && ENV_ARGS+=(-e "GIT_AUTHOR_EMAIL=$EMAIL" -e "GIT_COMMITTER_EMAIL=$EMAIL")
 
 # Forward the host's pi credentials (read-only) so the container never needs
-# /login. Only this single file is exposed from the host agent directory; the
-# rest (sessions, settings, extensions) stays container-local in the volume.
-# Set PID_FORWARD_AUTH=0 to disable.
+# /login. Set PID_FORWARD_AUTH=0 to disable. (Config sync below covers the
+# non-secret config; sessions/settings stay container-local in the volume.)
 AUTH_MOUNT=()
 HOST_AGENT_DIR="${PID_HOST_AGENT_DIR:-$HOME/.pi/agent}"
 if [[ "${PID_FORWARD_AUTH:-1}" == "1" && -f "$HOST_AGENT_DIR/auth.json" ]]; then
   AUTH_MOUNT+=(-v "$HOST_AGENT_DIR/auth.json:/root/.pi/agent/auth.json:ro")
+fi
+
+# Live-mount agent-dir config (mcp servers, system prompts, skills,
+# extensions) from the host over the volume's stale seeded copies - the same
+# layering trick as the auth forward above, so nothing ever needs to be
+# copied around again. Read-write by default: host edits are picked up with
+# /reload, and container-side writes (e.g. `pi mcp add`) persist to the host.
+# settings.json and models-store.json are deliberately NOT in the list: they
+# embed environment-specific state (the host's package set includes
+# pi-sandbox/pi-permission-system, which must not load inside Docker; the
+# store carries update-check timestamps both sides write).
+SYNC_MOUNT=()
+if [[ "${PID_SYNC:-1}" == "1" ]]; then
+  MODE="rw"
+  [[ "${PID_SYNC_RO:-0}" == "1" ]] && MODE="ro"
+  for p in ${PID_SYNC_PATHS:-mcp.json SYSTEM.md APPEND_SYSTEM.md AGENTS.md AGENTS.override.md skills extensions prompts themes keybindings.json models.json}; do
+    SRC="$HOST_AGENT_DIR/$p"
+    # Skip missing entries (docker would create a directory on the host) and
+    # empty dirs (they would shadow the volume's non-empty seeded copy).
+    [[ -e "$SRC" ]] || continue
+    [[ -d "$SRC" && -z "$(ls -A "$SRC")" ]] && continue
+    SYNC_MOUNT+=(-v "$SRC:/root/.pi/agent/$p:$MODE")
+  done
 fi
 
 # Host ports from inside the container. The bridge gateway is the only host
@@ -110,6 +140,7 @@ exec docker run --rm -it \
   -v "$DIR:/workspace/$BASE" \
   -v "$VOLUME:/root/.pi/agent" \
   "${AUTH_MOUNT[@]}" \
+  "${SYNC_MOUNT[@]}" \
   "${RO[@]}" \
   -w "/workspace/$BASE" \
   "$IMAGE" "${PI_ARGS[@]}"

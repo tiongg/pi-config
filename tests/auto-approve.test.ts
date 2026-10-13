@@ -3,6 +3,10 @@ import { describe, it } from "node:test";
 import ext, { classify, fastPathAllow } from "../extensions/auto-approve.ts";
 import { createPiStub, ctxWithStream, textDelta } from "./helpers.ts";
 
+// The extension is inert unless PI_AUTO_APPROVE=1 (sandbox image only);
+// the handler tests exercise the activated form.
+process.env.PI_AUTO_APPROVE = "1";
+
 const bashEvent = (command: string) => ({
   toolName: "bash",
   toolCallId: "t1",
