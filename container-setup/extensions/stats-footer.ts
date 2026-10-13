@@ -3,12 +3,12 @@
  *
  * Footer layout:
  *   line 1: last cwd segment (git branch) • session name   [████░░] 22% 18:15 (4h03m)
- *   line 2: I:{input} O:{output} | ▲{step} | {context}/{window}    {model}
+ *   line 2: In {input} Out {output} | ▲ {step} | {context}/{window}    {model}
  *   line 3: extension statuses
  *
  * Below 60 columns: cwd line, quota bar, stats; the model name hides.
  *
- * - I: / O:  : cumulative session input / output tokens, aggregated exactly
+ * - In / Out : cumulative session input / output tokens, aggregated exactly
  *              like the built-in footer (assistant, toolResult, usage,
  *              compaction, and branch-summary entries all count).
  * - ▲ / ▼    : context growth of the previous step - totalTokens (prompt +
@@ -323,18 +323,18 @@ export function pwdLineText(
   return pwd;
 }
 
-/** Line 2 left half: I:/O: tokens, per-step delta, context/window. */
+/** Line 2 left half: In/Out tokens, per-step delta, context/window. */
 export function statsParts(s: Stats, theme: Theme): string[] {
   const parts: string[] = [];
   const io: string[] = [];
   if (s.input > 0)
-    io.push(theme.fg("syntaxVariable", `I: ${formatTokens(s.input)}`));
+    io.push(theme.fg("syntaxVariable", `In ${formatTokens(s.input)}`));
   if (s.output > 0)
-    io.push(theme.fg("syntaxVariable", `O: ${formatTokens(s.output)}`));
+    io.push(theme.fg("syntaxVariable", `Out ${formatTokens(s.output)}`));
   if (io.length > 0) parts.push(io.join(" "));
   if (s.delta !== null) {
     const triangle = s.delta >= 0 ? "▲" : "▼";
-    const text = `${triangle}${formatTokens(Math.abs(s.delta), 10_000_000)}`;
+    const text = `${triangle} ${formatTokens(Math.abs(s.delta), 10_000_000)}`;
     // Negative means the context shrank (compaction) - highlight it.
     parts.push(
       s.delta < 0 ? theme.fg("success", text) : theme.fg("text", text),
@@ -570,7 +570,7 @@ export default function statsFooterExtension(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("stats-footer", {
-    description: "Toggle the custom stats footer (I: O: ▲ context/window)",
+    description: "Toggle the custom stats footer (In Out ▲ context/window)",
     handler: async (_args, ctx) => {
       enabled = !enabled;
       if (enabled) {

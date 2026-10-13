@@ -115,9 +115,9 @@ describe("statsParts", () => {
 
   it("renders I/O, per-step delta, and the context pair", () => {
     const text = statsParts(base as any, plainTheme).join(" | ");
-    assert.ok(text.includes("I: 1.2k"), text);
-    assert.ok(text.includes("O: 567"), text);
-    assert.ok(text.includes("▲89k"), text);
+    assert.ok(text.includes("In 1.2k"), text);
+    assert.ok(text.includes("Out 567"), text);
+    assert.ok(text.includes("▲ 89k"), text);
     assert.ok(text.includes("64k / 1000k"), text);
   });
 
@@ -139,7 +139,7 @@ describe("statsParts", () => {
 
   it("shows a shrinking context (compaction) as a downward triangle", () => {
     const text = statsParts({ ...base, delta: -5000 } as any, plainTheme).join(" ");
-    assert.ok(text.includes("▼5.0k"), text);
+    assert.ok(text.includes("▼ 5.0k"), text);
   });
 });
 

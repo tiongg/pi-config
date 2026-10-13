@@ -13,6 +13,9 @@
 #   PID_FORWARD_AUTH 1/0: forward the host's ~/.pi/agent/auth.json into the
 #                   container read-only so no /login is ever needed (default: 1)
 #   PID_HOST_AGENT_DIR  host pi agent dir (default: $HOME/.pi/agent)
+#   PID_NETWORK     'host' to share the host network namespace. Needed only
+#                   for host services listening on loopback alone; it is a
+#                   weaker boundary (see README)
 #
 # Deterministic boundary (kernel-enforced by Docker's mount namespace):
 #   <DIR>      -> /workspace/<base>   read-write, full control (git-backed)
@@ -21,6 +24,8 @@
 #               bucket under the shared pi volume
 #   volume     -> /root/.pi/agent     container-local pi home (creds/sessions)
 #   /ro/*      -> optional read-only mounts (explicit extra permissions)
+#   host.docker.internal -> the docker bridge gateway: host ports are
+#               reachable at host.docker.internal:<port> (see NET_ARGS)
 # Nothing else on the host exists from inside the container. /tmp is the
 # container's own ephemeral scratch space.
 set -euo pipefail
@@ -86,8 +91,22 @@ if [[ "${PID_FORWARD_AUTH:-1}" == "1" && -f "$HOST_AGENT_DIR/auth.json" ]]; then
   AUTH_MOUNT+=(-v "$HOST_AGENT_DIR/auth.json:/root/.pi/agent/auth.json:ro")
 fi
 
+# Host ports from inside the container. The bridge gateway is the only host
+# address docker exposes to a bridge container; host-gateway aliases it to
+# host.docker.internal so `host.docker.internal:<port>` hits the host.
+# Services bound to 127.0.0.1 only are NOT reachable this way; PID_NETWORK=host
+# shares the host netns and re-points the alias at loopback for those.
+NET_ARGS=(--add-host "host.docker.internal:host-gateway")
+if [[ "${PID_NETWORK:-}" == "host" ]]; then
+  NET_ARGS=(--network host --add-host "host.docker.internal:127.0.0.1")
+elif [[ -n "${PID_NETWORK:-}" ]]; then
+  echo "pid: PID_NETWORK must be 'host' (got: $PID_NETWORK)" >&2
+  exit 1
+fi
+
 exec docker run --rm -it \
   "${ENV_ARGS[@]}" \
+  "${NET_ARGS[@]}" \
   -v "$DIR:/workspace/$BASE" \
   -v "$VOLUME:/root/.pi/agent" \
   "${AUTH_MOUNT[@]}" \
