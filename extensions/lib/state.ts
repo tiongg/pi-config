@@ -47,6 +47,13 @@ function save(file: string, data: Record<string, unknown>): void {
   writeFileSync(file, JSON.stringify(data, null, 2) + "\n", "utf-8");
 }
 
+/** Timestamp as local "HH:MM:SS" for event-log lines. */
+function logStamp(d = new Date()): string {
+  return [d.getHours(), d.getMinutes(), d.getSeconds()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+}
+
 /** Build a store over an explicit file; all reads and writes go there. */
 export function createStateStore(file: string): StateStore {
   return {
@@ -78,3 +85,32 @@ const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agen
 
 /** Shared singleton over <agentDir>/state.json. */
 export const state = createStateStore(join(agentDir, "state.json"));
+
+export type EventLog = {
+  /** Append one timestamped line; oldest entries drop off past capacity. */
+  log(message: string): void;
+  /** The newest entries, oldest first (at most `count`). */
+  recent(count: number): string[];
+}
+
+/**
+ * A bounded event log persisted under a state-store key. Extensions
+ * (/continue, /schedule) log their transitions so a queue that died
+ * overnight stays diagnosable from the extension's status command.
+ */
+export function createEventLog(
+  key: string,
+  capacity = 20,
+  store: StateStore = state,
+): EventLog {
+  return {
+    log(message: string): void {
+      const events = store.getItem<string[]>(key) ?? [];
+      const line = `${logStamp()} ${message}`;
+      store.setItem(key, [...events, line].slice(-capacity));
+    },
+    recent(count: number): string[] {
+      return (store.getItem<string[]>(key) ?? []).slice(-count);
+    },
+  };
+}

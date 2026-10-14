@@ -30,16 +30,19 @@
  *
  * GLM quota: when the active provider is zai, the 5-hour coding-plan window
  * renders right-aligned on line 1 as a bar with percentage, local reset
- * clock time, and remaining time. The quota is account-wide, so it is
- * fetched on session start, after each turn, and every 5 minutes; the
- * countdown recomputes from the cached reset time on a 1-minute render
- * tick. A failed fetch keeps the last data (dim, `*` marker); the failure
- * logs once per streak, then stays quiet. The bar hides when the provider
- * is not zai or no fetch ever succeeded. /glm-usage prints both quota
- * windows and the plan level. With no usage in the current window the API
- * omits the window reset time; the bar then shows 0% without a countdown
- * (the next request starts a fresh window) - it must not borrow the
- * monthly period reset.
+ * clock time, and remaining time. The quota is account-wide, so the data
+ * comes from the shared monitor in lib/quota-monitor.ts: while the footer
+ * is installed it subscribes (keeping one poll loop alive for all
+ * extensions), the monitor polls every 5 minutes mid-window, at most every
+ * minute while exhausted, and every 15s through a reset, plus a nudge
+ * after each turn; the countdown recomputes from the cached reset time on
+ * a 1-minute render tick. A failed fetch keeps the last data (dim, `*`
+ * marker); the failure logs once per streak, then stays quiet. The bar
+ * hides when the provider is not zai or no fetch ever succeeded.
+ * /glm-usage prints both quota windows and the plan level. With no usage in
+ * the current window the API omits the window reset time; the bar then
+ * shows 0% without a countdown (the next request starts a fresh window) -
+ * it must not borrow the monthly period reset.
  *
  * The pwd line shows only the last cwd segment and git branch (near-white,
  * session name dim); the model name and thinking level are near-white;
@@ -59,6 +62,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { fetchZaiQuotaReport, type QuotaInfo } from "./lib/zai-utils.ts";
+import { quotaMonitor } from "./lib/quota-monitor.ts";
 
 type PiModel = NonNullable<ExtensionContext["model"]>;
 
@@ -105,41 +109,14 @@ function formatClock(ms: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// GLM (zai) coding-plan quota. The client (key, fetch, parsing) lives in
-// lib/zai-utils.ts, shared with /continue; this layer only caches and
-// renders it.
+// GLM (zai) coding-plan quota. Fetching, polling cadence, and reset
+// detection live in the shared monitor (lib/quota-monitor.ts); this layer
+// only caches the latest report and renders it.
 // ---------------------------------------------------------------------------
 
 let quotaInfo: QuotaInfo | null = null;
 let quotaStale = false;
-let quotaInFlight = false;
 let quotaFailureLogged = false;
-
-async function refreshQuota(): Promise<void> {
-  if (quotaInFlight) return;
-  quotaInFlight = true;
-  try {
-    const report = await fetchZaiQuotaReport();
-    quotaInfo = {
-      percent: report.window.percent,
-      resetAt: report.window.resetAt,
-    };
-    quotaStale = false;
-    quotaFailureLogged = false;
-  } catch (err) {
-    // Keep showing the last known window; mark it stale. The first failure
-    // of a streak logs once - a persistent outage must not spam.
-    if (quotaInfo) quotaStale = true;
-    if (!quotaFailureLogged) {
-      quotaFailureLogged = true;
-      console.log(
-        `[stats-footer] quota fetch failed: ${err instanceof Error ? err.message : err}`,
-      );
-    }
-  } finally {
-    quotaInFlight = false;
-  }
-}
 
 function formatRemaining(resetAt: number): string {
   const minutes = Math.ceil((resetAt - Date.now()) / 60_000);
@@ -392,16 +369,31 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
     const unsubMessageEnd = pi.on("message_end", () => {
       setTimeout(() => tui.requestRender(), 0);
     });
+    const unsubQuotaReport = quotaMonitor.on("report", (report) => {
+      quotaInfo = {
+        percent: report.window.percent,
+        resetAt: report.window.resetAt,
+      };
+      quotaStale = false;
+      quotaFailureLogged = false;
+      tui.requestRender();
+    });
+    const unsubQuotaError = quotaMonitor.on("error", (err) => {
+      // Keep showing the last known window; mark it stale. The first
+      // failure of a streak logs once - a persistent outage must not spam.
+      if (quotaInfo) quotaStale = true;
+      if (!quotaFailureLogged) {
+        quotaFailureLogged = true;
+        console.log(`[stats-footer] quota fetch failed: ${err.message}`);
+      }
+      tui.requestRender();
+    });
     const unsubAgentEnd = pi.on("agent_end", () => {
       tui.requestRender();
-      if (ctx.model?.provider === "zai") void refreshQuota();
+      if (ctx.model?.provider === "zai") quotaMonitor.refresh();
     });
-    // The quota is account-wide (other sessions consume it too): poll every
-    // 5 minutes. The 1-minute tick re-renders so the cached countdown stays
-    // fresh while idle.
-    const quotaTimer = setInterval(() => {
-      if (ctx.model?.provider === "zai") void refreshQuota();
-    }, 5 * 60_000);
+    // The 1-minute tick re-renders so the cached countdown stays fresh
+    // while idle.
     const tickTimer = setInterval(() => tui.requestRender(), 60_000);
 
     // Stats recompute only when session content changes; the footer itself
@@ -429,7 +421,8 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
         unsubBranch();
         unsubMessageEnd();
         unsubAgentEnd();
-        clearInterval(quotaTimer);
+        unsubQuotaReport();
+        unsubQuotaError();
         clearInterval(tickTimer);
       },
       invalidate() {},
@@ -500,7 +493,7 @@ export default function statsFooterExtension(pi: ExtensionAPI) {
   // (/new, /resume, /fork, /clone) and /reload - pi resets custom UI then.
   pi.on("session_start", (_event, ctx) => {
     if (!enabled || ctx.mode !== "tui") return;
-    if (ctx.model?.provider === "zai") void refreshQuota();
+    if (ctx.model?.provider === "zai") quotaMonitor.refresh();
     installStatsFooter(pi, ctx);
   });
 

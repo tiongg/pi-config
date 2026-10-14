@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { createStateStore } from "../extensions/lib/state.ts";
+import { createEventLog, createStateStore } from "../extensions/lib/state.ts";
 
 /** A fresh store over a not-yet-existing file in its own temp dir. */
 function makeStore() {
@@ -83,5 +83,34 @@ describe("createStateStore", () => {
     const store = createStateStore(file);
     store.setItem("key", true);
     assert.ok(existsSync(file));
+  });
+});
+
+describe("createEventLog", () => {
+  it("returns entries oldest-first with timestamps", () => {
+    const { store } = makeStore();
+    const log = createEventLog("ev", 20, store);
+    log.log("queued");
+    log.log("sent");
+    const recent = log.recent(5);
+    assert.equal(recent.length, 2);
+    assert.match(recent[0], /^\d{2}:\d{2}:\d{2} queued$/);
+    assert.match(recent[1], / sent$/);
+  });
+
+  it("trims to capacity, dropping the oldest entries", () => {
+    const { store } = makeStore();
+    const log = createEventLog("ev", 3, store);
+    for (const n of ["one", "two", "three", "four"]) log.log(n);
+    const recent = log.recent(10);
+    assert.equal(recent.length, 3);
+    assert.ok(recent[0].endsWith("two"));
+    assert.ok(recent[2].endsWith("four"));
+  });
+
+  it("reads back empty when nothing was logged", () => {
+    const { store } = makeStore();
+    const log = createEventLog("ev", 20, store);
+    assert.deepEqual(log.recent(3), []);
   });
 });

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { nextWakeTime } from "../extensions/continue.ts";
+import {
+  nextWakeTime,
+  pollDelay,
+  resetAction,
+  shouldFireOptimistically,
+  syntheticReport,
+} from "../extensions/continue.ts";
 import {
   hasWindowQuota,
   isQuotaError,
@@ -129,6 +135,23 @@ describe("isQuotaError", () => {
   });
 });
 
+describe("resetAction", () => {
+  const slot = { sessionId: "s1" };
+
+  it("fires when the live session's new window has headroom", () => {
+    assert.equal(resetAction(slot, report(5, Date.now() + 3_600_000), "s1"), "fire");
+    assert.equal(resetAction(slot, report(0, null), "s1"), "fire");
+  });
+
+  it("holds when the new window is already exhausted again", () => {
+    assert.equal(resetAction(slot, report(100, Date.now() + 600_000), "s1"), "hold");
+  });
+
+  it("ignores resets for a queue belonging to another session", () => {
+    assert.equal(resetAction(slot, report(5, Date.now()), "s2"), "ignore");
+  });
+});
+
 describe("nextWakeTime", () => {
   it("schedules the recheck 30s past the window reset", () => {
     const resetAt = 1_800_000_000_000;
@@ -137,5 +160,60 @@ describe("nextWakeTime", () => {
 
   it("falls back to a 60s recheck without a reset time", () => {
     assert.equal(nextWakeTime(report(100, null), 5_000), 65_000);
+  });
+});
+
+describe("syntheticReport", () => {
+  it("reads as exhausted with a long-past reset", () => {
+    const now = 1_800_000_000_000;
+    const r = syntheticReport(now);
+    assert.equal(hasWindowQuota(r), false);
+    assert.ok(r.window.resetAt !== null && r.window.resetAt < now);
+  });
+
+  it("makes the wait loop refetch within one post-reset poll", () => {
+    const now = 1_800_000_000_000;
+    assert.equal(pollDelay(syntheticReport(now), now), 15_000);
+  });
+});
+
+describe("pollDelay", () => {
+  it("sleeps the full distance up to the wake time", () => {
+    const now = 1_800_000_000_000;
+    const resetAt = now + 3_600_000;
+    assert.equal(pollDelay(report(100, resetAt), now), resetAt + 30_000 - now);
+  });
+
+  it("floors near wake times at the 15s poll cadence", () => {
+    const now = 1_800_000_000_000;
+    const resetAt = now - 25_000;
+    assert.equal(pollDelay(report(100, resetAt), now), 15_000);
+  });
+
+  it("tightens to a 15s poll once the wake time has passed", () => {
+    const now = 1_800_000_000_000;
+    const resetAt = now - 120_000;
+    assert.equal(pollDelay(report(100, resetAt), now), 15_000);
+  });
+
+  it("waits the full 60s fallback without a reset time", () => {
+    assert.equal(pollDelay(report(100, null), 42), 60_000);
+  });
+});
+
+describe("shouldFireOptimistically", () => {
+  it("fires a minute past the reported reset despite exhaustion", () => {
+    const resetAt = 1_800_000_000_000;
+    assert.equal(shouldFireOptimistically(report(100, resetAt), resetAt + 60_000), true);
+  });
+
+  it("holds off inside the grace period and before the reset", () => {
+    const resetAt = 1_800_000_000_000;
+    assert.equal(shouldFireOptimistically(report(100, resetAt), resetAt + 59_999), false);
+    assert.equal(shouldFireOptimistically(report(100, resetAt), resetAt - 1), false);
+  });
+
+  it("never fires optimistically without a reset time", () => {
+    assert.equal(shouldFireOptimistically(report(100, null), Date.now()), false);
   });
 });
