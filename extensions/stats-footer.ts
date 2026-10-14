@@ -56,9 +56,9 @@ import {
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+
+import { fetchZaiQuotaReport, type QuotaInfo } from "./lib/zai-utils.ts";
 
 type PiModel = NonNullable<ExtensionContext["model"]>;
 
@@ -105,89 +105,15 @@ function formatClock(ms: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// GLM (zai) coding-plan quota. Self-contained so it can be swapped or
-// deleted when the provider changes.
+// GLM (zai) coding-plan quota. The client (key, fetch, parsing) lives in
+// lib/zai-utils.ts, shared with /continue; this layer only caches and
+// renders it.
 // ---------------------------------------------------------------------------
-
-interface QuotaInfo {
-  /** Percent of the 5-hour usage window consumed. */
-  percent: number;
-  /** Epoch ms when the window resets; null when no window is active. */
-  resetAt: number | null;
-}
-
-interface ZaiQuotaReport {
-  level: string;
-  window: { percent: number; resetAt: number | null };
-  period: {
-    percent: number;
-    used: number | null;
-    total: number | null;
-    resetAt: number | null;
-  } | null;
-}
 
 let quotaInfo: QuotaInfo | null = null;
 let quotaStale = false;
 let quotaInFlight = false;
 let quotaFailureLogged = false;
-
-function readZaiApiKey(): string | null {
-  try {
-    const dir =
-      process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-    const key = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"))?.zai
-      ?.key;
-    return typeof key === "string" && key ? key : null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchZaiQuotaReport(): Promise<ZaiQuotaReport> {
-  const key = readZaiApiKey();
-  if (!key) throw new Error("no zai API key in auth.json");
-  const res = await fetch("https://api.z.ai/api/monitor/usage/quota/limit", {
-    headers: { Authorization: `Bearer ${key}` },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`quota endpoint returned HTTP ${res.status}`);
-  return parseZaiQuotaBody(await res.json());
-}
-
-/** Parse the /usage/quota/limit response body into a ZaiQuotaReport. */
-export function parseZaiQuotaBody(body: any): ZaiQuotaReport {
-  const limits: any[] = body?.data?.limits ?? [];
-  const win = limits.find((l) => l?.type === "TOKENS_LIMIT");
-  const period = limits.find((l) => l?.type === "TIME_LIMIT");
-  if (!win && !period) throw new Error("unexpected quota response shape");
-  // On a fresh window (no usage yet, e.g. the session idled across a
-  // reset) the API reports percentage as null and omits nextResetTime:
-  // percent is 0 and resetAt null. Never fall back to the period (monthly)
-  // reset here - that would show a ~720h countdown on the 5h window.
-  const percent = typeof win?.percentage === "number" ? win.percentage : 0;
-  const resetAt =
-    typeof win?.nextResetTime === "number" ? win.nextResetTime : null;
-  return {
-    level: typeof body?.data?.level === "string" ? body.data.level : "?",
-    window: { percent, resetAt },
-    period:
-      period && typeof period.percentage === "number"
-        ? {
-            percent: period.percentage,
-            used:
-              typeof period.currentValue === "number"
-                ? period.currentValue
-                : null,
-            total: typeof period.usage === "number" ? period.usage : null,
-            resetAt:
-              typeof period.nextResetTime === "number"
-                ? period.nextResetTime
-                : null,
-          }
-        : null,
-  };
-}
 
 async function refreshQuota(): Promise<void> {
   if (quotaInFlight) return;

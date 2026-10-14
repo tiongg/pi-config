@@ -7,7 +7,6 @@ import {
   extensionStatusLine,
   formatTokens,
   modelBaseText,
-  parseZaiQuotaBody,
   pwdLineText,
   statsAndModelLine,
   statsParts,
@@ -220,71 +219,6 @@ describe("statsAndModelLine", () => {
   it("drops the model before dropping the stats", () => {
     const line = statsAndModelLine(["AAAAA"], model, "", false, 7, plainTheme);
     assert.equal(line, "AAAAA");
-  });
-});
-
-describe("parseZaiQuotaBody", () => {
-  // Shape captured from the live endpoint (window mid-cycle).
-  const liveBody = {
-    code: 200,
-    data: {
-      level: "lite",
-      limits: [
-        {
-          type: "TIME_LIMIT",
-          unit: 5,
-          number: 1,
-          usage: 100,
-          currentValue: 0,
-          remaining: 100,
-          percentage: 0,
-          nextResetTime: 1793629311998,
-        },
-        {
-          type: "TOKENS_LIMIT",
-          unit: 3,
-          number: 5,
-          percentage: 3,
-          nextResetTime: 1791895560966,
-        },
-      ],
-    },
-  };
-
-  it("parses the window and period from a live response", () => {
-    const r = parseZaiQuotaBody(liveBody);
-    assert.equal(r.level, "lite");
-    assert.deepEqual(r.window, { percent: 3, resetAt: 1791895560966 });
-    assert.deepEqual(r.period, {
-      percent: 0,
-      used: 0,
-      total: 100,
-      resetAt: 1793629311998,
-    });
-  });
-
-  it("treats a zero-usage window as 0% with no reset time", () => {
-    // After a reset with no usage since, TOKENS_LIMIT omits percentage and
-    // nextResetTime. The window must not borrow the monthly period reset
-    // (that showed a 486h countdown on the 5h bar).
-    const fresh = {
-      data: {
-        level: "lite",
-        limits: [
-          liveBody.data.limits[0],
-          { type: "TOKENS_LIMIT", unit: 3, number: 5 },
-        ],
-      },
-    };
-    assert.deepEqual(parseZaiQuotaBody(fresh).window, {
-      percent: 0,
-      resetAt: null,
-    });
-  });
-
-  it("rejects a response without any known limits", () => {
-    assert.throws(() => parseZaiQuotaBody({ data: { limits: [] } }));
-    assert.throws(() => parseZaiQuotaBody(null));
   });
 });
 
