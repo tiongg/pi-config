@@ -115,7 +115,7 @@ SYNC_MOUNT=()
 if [[ "${PID_SYNC:-1}" == "1" ]]; then
   MODE="rw"
   [[ "${PID_SYNC_RO:-0}" == "1" ]] && MODE="ro"
-  for p in ${PID_SYNC_PATHS:-mcp.json SYSTEM.md APPEND_SYSTEM.md AGENTS.md AGENTS.override.md skills extensions prompts themes keybindings.json models.json}; do
+  for p in ${PID_SYNC_PATHS:-mcp.json SYSTEM.md APPEND_SYSTEM.md AGENTS.md AGENTS.override.md config skills extensions prompts themes keybindings.json models.json}; do
     SRC="$HOST_AGENT_DIR/$p"
     # Skip missing entries (docker would create a directory on the host) and
     # empty dirs (they would shadow the volume's non-empty seeded copy).

@@ -1,5 +1,6 @@
 # Sensitive - don't sync
 auth.json
+config/
 
 # Local state - don't sync
 .pi/

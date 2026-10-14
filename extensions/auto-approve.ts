@@ -28,6 +28,7 @@
  * boundary does not exist - there it must never auto-approve anything.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { askUser } from "./lib/remote-ask.ts";
 
 const CLASSIFIER_PROVIDER = process.env.PI_APPROVAL_PROVIDER ?? "zai";
 const CLASSIFIER_MODEL = process.env.PI_APPROVAL_MODEL ?? "glm-5.3-flash";
@@ -197,10 +198,12 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 
-		// 4. Ask the user once.
-		const ok = await ctx.ui.confirm(
+		// 4. Ask the user once - via the remote bridge (Telegram) when one is
+		// active, otherwise the TUI confirm below.
+		const ok = await askUser(
+			ctx,
 			`Classifier flagged this command (or the classifier was unavailable):\n\n  $ ${command}\n\nRun it anyway?`,
-			event.toolName,
+			{ detail: event.toolName },
 		);
 		if (ok) return;
 		return { block: true, reason: `Command was not approved: ${command}` };

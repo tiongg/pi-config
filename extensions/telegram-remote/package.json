@@ -1,0 +1,12 @@
+{
+	"name": "pi-extension-telegram-remote",
+	"private": true,
+	"version": "1.0.0",
+	"type": "module",
+	"dependencies": {
+		"grammy": "^1.36.0"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.5"
+	}
+}
