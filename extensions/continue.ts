@@ -269,9 +269,10 @@ function armQuotaResetWatcher(pi: ExtensionAPI, ctx: ExtensionContext): void {
 
 /** Send the queued prompt in the session it was queued in, then drop the
  * queue, timers, and widget. Firing claims the persisted queue first so
- * two instances sharing a session cannot both send; a send that rejects
- * (compaction in progress, expired auth, ...) is surfaced instead of
- * silently killing the wait loop. */
+ * two instances sharing a session cannot both send; sendUserMessage
+ * returns void, so a failed send (compaction in progress, expired auth,
+ * ...) is surfaced by the host as a runtime extension error, and a quota
+ * bounce is re-queued by the message_end handler. */
 function fireQueued(pi: ExtensionAPI, ctx: ExtensionContext): void {
   const slot = queued;
   if (!slot) return;
@@ -301,9 +302,8 @@ function fireQueued(pi: ExtensionAPI, ctx: ExtensionContext): void {
   events.log("sent queued prompt");
   // sendUserMessage always triggers a turn when idle; while streaming it
   // needs an explicit delivery mode - followUp waits for the current turn.
-  const send = ctx.isIdle()
-    ? pi.sendUserMessage(slot.prompt)
-    : pi.sendUserMessage(slot.prompt, { deliverAs: "followUp" });
+  if (ctx.isIdle()) pi.sendUserMessage(slot.prompt);
+  else pi.sendUserMessage(slot.prompt, { deliverAs: "followUp" });
   firedPrompt = {
     prompt: slot.prompt,
     sessionId: slot.sessionId,
@@ -311,15 +311,6 @@ function fireQueued(pi: ExtensionAPI, ctx: ExtensionContext): void {
   };
   ctx.ui.notify("quota reset - sending queued prompt", "info");
   clearQueue(ctx);
-  send.catch((err) => {
-    const message = err instanceof Error ? err.message : String(err);
-    console.log(`[continue] sending queued prompt failed: ${message}`);
-    events.log(`sending failed: ${message}`);
-    ctx.ui.notify(
-      `Sending queued prompt failed (${message}) - run /continue again to re-queue`,
-      "warning",
-    );
-  });
 }
 
 // ---------------------------------------------------------------------------

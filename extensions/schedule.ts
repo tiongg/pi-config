@@ -205,20 +205,12 @@ function fireSlot(pi: ExtensionAPI, ctx: ExtensionContext, slot: Slot): void {
     events.log(`sent #${slot.id}`);
     // sendUserMessage always triggers a turn when idle; while streaming it
     // needs an explicit delivery mode - followUp waits for the current turn.
-    const send = ctx.isIdle()
-      ? pi.sendUserMessage(slot.prompt)
-      : pi.sendUserMessage(slot.prompt, { deliverAs: "followUp" });
+    // It returns void: a failed send is surfaced by the host as a runtime
+    // extension error.
+    if (ctx.isIdle()) pi.sendUserMessage(slot.prompt);
+    else pi.sendUserMessage(slot.prompt, { deliverAs: "followUp" });
     ctx.ui.notify(`scheduled prompt #${slot.id} sent`, "info");
     dropSlot(ctx, slot.id);
-    send.catch((err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      console.log(`[schedule] sending #${slot.id} failed: ${message}`);
-      events.log(`sending #${slot.id} failed: ${message}`);
-      ctx.ui.notify(
-        `Sending scheduled prompt #${slot.id} failed (${message}) - schedule it again`,
-        "warning",
-      );
-    });
   } catch (err) {
     // A timer path must never crash the host; the slot simply goes away.
     const message = err instanceof Error ? err.message : String(err);
