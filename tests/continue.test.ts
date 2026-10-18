@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  formatAge,
   nextWakeTime,
   pollDelay,
+  quotaFallback,
   resetAction,
   shouldFireOptimistically,
   syntheticReport,
@@ -174,6 +176,38 @@ describe("syntheticReport", () => {
   it("makes the wait loop refetch within one post-reset poll", () => {
     const now = 1_800_000_000_000;
     assert.equal(pollDelay(syntheticReport(now), now), 15_000);
+  });
+});
+
+describe("quotaFallback", () => {
+  const now = 1_800_000_000_000;
+
+  it("reuses the cached report with its reset clock, noting reason and age", () => {
+    const cached = {
+      report: report(100, now + 3_600_000),
+      fetchedAt: now - 12 * 60_000,
+    };
+    const fb = quotaFallback("quota endpoint returned HTTP 502", cached, now);
+    assert.equal(fb.report, cached.report);
+    assert.equal(
+      fb.note,
+      "quota endpoint unreachable (quota endpoint returned HTTP 502) - using the cached window (12m old)",
+    );
+  });
+
+  it("queues synthetically with an unknown reset when nothing is cached", () => {
+    const fb = quotaFallback("quota endpoint returned HTTP 502", null, now);
+    assert.equal(hasWindowQuota(fb.report), false);
+    assert.ok(
+      fb.report.window.resetAt !== null && fb.report.window.resetAt < now,
+    );
+    assert.match(fb.note, /unknown reset time, checking every 60s/);
+  });
+
+  it("formats cache age compactly", () => {
+    assert.equal(formatAge(30_000), "under a minute");
+    assert.equal(formatAge(12 * 60_000), "12m");
+    assert.equal(formatAge(125 * 60_000), "2h05m");
   });
 });
 

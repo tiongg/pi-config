@@ -18,9 +18,15 @@
  * rolls the window over. With no listeners all timers stop. jiti shares
  * one module instance across extensions, so `quotaMonitor` is a true
  * process-wide singleton.
+ *
+ * Every successful fetch also persists the report (plus fetch time) to
+ * the shared state store, and getCachedReport reads through to that
+ * cache when this process has not fetched anything itself - so pi
+ * sessions and processes share the last known window across restarts.
  */
 
 import { EventEmitter } from "node:events";
+import { state, type StateStore } from "./state.ts";
 import { fetchZaiQuotaReport, type ZaiQuotaReport } from "./zai-utils.ts";
 
 /** Tight cadence through a pending or just-passed reset. */
@@ -33,6 +39,14 @@ export const QUOTA_EXHAUSTED_POLL_MS = 60_000;
 export const QUOTA_RETRY_MS = 60_000;
 /** Buffer past a reported reset before the endpoint is expected to roll. */
 const RESET_BUFFER_MS = 30_000;
+/** State-store key for the persisted quota cache (shared across all pi
+ * sessions and processes on the machine). */
+const QUOTA_CACHE_KEY = "zai-quota:cache";
+/** A cached report older than one full window describes a window that
+ * has certainly rolled over; not worth falling back to. */
+export const QUOTA_CACHE_TTL_MS = 6 * 3_600_000;
+
+export type CachedQuota = { report: ZaiQuotaReport; fetchedAt: number }
 
 export type QuotaEventMap = {
   report: [report: ZaiQuotaReport];
@@ -51,6 +65,11 @@ export type QuotaMonitor = {
   refresh(): void;
   /** The most recent successful report, or null before the first. */
   getReport(): ZaiQuotaReport | null;
+  /** The most recent successful report plus when it was fetched - the
+   * pair a caller needs to judge staleness when a fresh fetch fails.
+   * Reads through to the shared persistent cache when this process has
+   * not fetched anything itself, so other sessions' data counts too. */
+  getCachedReport(): CachedQuota | null;
 }
 
 /**
@@ -92,9 +111,32 @@ export function nextQuotaPollDelay(
   return percent >= 100 ? Math.min(base, QUOTA_EXHAUSTED_POLL_MS) : base;
 }
 
+/** Read and validate the persisted cache entry: anything corrupt,
+ * misshapen, or older than the TTL reads as absent. */
+function readPersistedCache(
+  store: StateStore,
+  now: number,
+): CachedQuota | null {
+  const raw = store.getItem<CachedQuota>(QUOTA_CACHE_KEY);
+  if (raw === null || typeof raw !== "object") return null;
+  const { report, fetchedAt } = raw;
+  if (
+    typeof fetchedAt !== "number" ||
+    !report ||
+    typeof report !== "object" ||
+    !report.window ||
+    typeof report.window.percent !== "number" ||
+    !(report.window.resetAt === null || typeof report.window.resetAt === "number")
+  ) {
+    return null;
+  }
+  return now - fetchedAt <= QUOTA_CACHE_TTL_MS ? { report, fetchedAt } : null;
+}
+
 export function createQuotaMonitor(
   fetchReport: () => Promise<ZaiQuotaReport> = fetchZaiQuotaReport,
   now: () => number = Date.now,
+  store: StateStore = state,
 ): QuotaMonitor {
   const emitter = new EventEmitter();
   let last: ZaiQuotaReport | null = null;
@@ -156,6 +198,11 @@ export function createQuotaMonitor(
     if (previous && didQuotaReset(previous, report)) {
       emit("reset", report, previous);
     }
+    try {
+      store.setItem(QUOTA_CACHE_KEY, { report, fetchedAt: lastAt });
+    } catch {
+      // A failed cache write must never kill the poll loop.
+    }
     if (listeners() > 0) schedule(nextQuotaPollDelay(report, now()));
   };
 
@@ -180,6 +227,10 @@ export function createQuotaMonitor(
       if (!inFlight) void check();
     },
     getReport: () => last,
+    getCachedReport: () =>
+      last
+        ? { report: last, fetchedAt: lastAt }
+        : readPersistedCache(store, now()),
   };
 }
 
