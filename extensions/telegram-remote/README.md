@@ -43,7 +43,7 @@ Two layers:
    | `chatId` | The forum group's chat id (number or string; negative for groups) |
    | `allowedUserIds` | Telegram user ids allowed to talk to the session; **everyone else is ignored** |
    | `notifyTools` | Tool names that get an intermediary ping while running (default `["subagent"]`) |
-   | `relayPermissions` | When `true`, approval prompts from gate extensions (e.g. auto-approve) are asked in the topic with Allow/Deny buttons instead of the TUI |
+   | `relayPermissions` | When `true`, approval prompts from gate extensions (e.g. auto-approve) are asked in the topic with Allow/Deny buttons **and** in the TUI at the same time; the first answer wins |
    | `permissionTimeoutMin` | Minutes before an unanswered approval prompt times out (and is denied) |
 
 6. **Connect.** Run `/remote on [label]` in pi. A topic named `label`
@@ -80,9 +80,12 @@ stickers) is not supported yet.
 - Every TUI-typed user message, as a bold `TUI` header plus blockquote.
 - `waiting for input in the TUI (...)` / `resumed` when a TUI dialog
   blocks the session.
-- Approval prompts that a gate extension (auto-approve) would ask in the
-  TUI, as Allow/Deny button questions, when `relayPermissions` is on.
-  Tool calls the gate auto-accepts are never forwarded.
+- Approval prompts that a gate extension (auto-approve) escalates, as
+  Allow/Deny button questions alongside the TUI confirm, when
+  `relayPermissions` is on. Whichever side answers first decides; the
+  loser is dismissed (buttons stripped with an "answered in the TUI"
+  note, or the dialog closed). Tool calls the gate auto-accepts are never
+  forwarded.
 
 ## Concurrency
 
@@ -92,6 +95,18 @@ lock file (`config/.telegram-remote.lock`, pid + timestamp, checked for
 liveness and refreshed while polling) plus runtime conflict detection, so
 `/remote on` fails loudly instead of competing. Run one remote session
 per bot token; use a second bot (and config) for another machine.
+
+## Delivery reliability
+
+The bot never idles: it long-polls Telegram continuously, and the send
+path distinguishes two failure kinds. Network-level failures (DNS,
+connection resets, stale sockets after a host wake - grammY's
+`HttpError`) get six attempts with exponential backoff up to 8s, since
+Telegram was never reached and a retry at worst duplicates a
+notification. API-level failures (`GrammyError`, e.g. the bot was kicked
+from the group) keep the original three attempts with short linear
+backoff. API calls time out after 90s so a black-holed connection fails
+over into the retry loop instead of hanging.
 
 ## Security
 

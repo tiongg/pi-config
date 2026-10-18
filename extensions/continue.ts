@@ -22,7 +22,11 @@
  * zai quota 429 it is re-queued automatically for up to 10 minutes after
  * firing. Failed quota checks retry every 60s without losing the queue and
  * notify only once per failure streak. When the window still has headroom,
- * the prompt is sent immediately instead of queueing.
+ * the prompt is sent immediately instead of queueing. A quota endpoint
+ * that is unreachable (e.g. a 502) no longer dead-ends the command: it
+ * falls back to the monitor's cached window - persisted on disk and
+ * shared across pi sessions, or an unknown-reset queue when nothing is
+ * cached - and the wait loop's retries sort out the rest.
  *
  * Firing sends the prompt as a user message (followUp delivery when the
  * agent is mid-turn) and only in the session it was queued in. The queue
@@ -462,6 +466,39 @@ export function syntheticReport(now: number): ZaiQuotaReport {
   };
 }
 
+/** Age of a cached report for notify lines: "under a minute", "12m",
+ * "2h05m". */
+export function formatAge(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "under a minute";
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+export type QuotaFallback = { report: ZaiQuotaReport; note: string }
+
+/** What /continue falls back to when the quota endpoint is unreachable
+ * (e.g. a 502): the shared monitor's cached report - keeping its reset
+ * clock for the widget and the wait loop - or, with nothing cached, a
+ * synthetic exhausted window the wait loop retries against every 60s.
+ * Either way the queue is never lost to a flaky endpoint. */
+export function quotaFallback(
+  reason: string,
+  cached: { report: ZaiQuotaReport; fetchedAt: number } | null,
+  now: number,
+): QuotaFallback {
+  if (!cached) {
+    return {
+      report: syntheticReport(now),
+      note: `quota endpoint unreachable (${reason}) - queued with unknown reset time, checking every 60s`,
+    };
+  }
+  return {
+    report: cached.report,
+    note: `quota endpoint unreachable (${reason}) - using the cached window (${formatAge(now - cached.fetchedAt)} old)`,
+  };
+}
+
 /**
  * Re-arm a queue persisted by an earlier process (/quit, crash, /reload)
  * or an earlier session in this one, when its session starts again. The
@@ -514,17 +551,22 @@ export default function continueExtension(pi: ExtensionAPI) {
       const sessionId = ctx.sessionManager.getSessionId();
 
       // Fetch once up front: with headroom left the prompt goes out
-      // immediately; a failed fetch never queues anything (an already
-      // queued prompt is kept untouched).
+      // immediately. An unreachable endpoint (e.g. a 502) falls back to
+      // the monitor's cached report - or a synthetic exhausted window
+      // when nothing is cached - instead of dead-ending the command; the
+      // wait loop keeps retrying without dropping the queue.
       let report: ZaiQuotaReport;
       try {
         report = await fetchZaiQuotaReport();
       } catch (err) {
-        ctx.ui.notify(
-          `/continue unavailable: ${err instanceof Error ? err.message : String(err)}`,
-          "error",
+        const reason = err instanceof Error ? err.message : String(err);
+        const fallback = quotaFallback(
+          reason,
+          quotaMonitor.getCachedReport(),
+          Date.now(),
         );
-        return;
+        ctx.ui.notify(fallback.note, "warning");
+        report = fallback.report;
       }
 
       if (hasWindowQuota(report)) {
@@ -586,16 +628,20 @@ export default function continueExtension(pi: ExtensionAPI) {
       // cadence tightens while a queue may be waiting on the reset.
       quotaMonitor.refresh();
       let report: ZaiQuotaReport | null = null;
-      let clockPart = "";
       try {
         report = await fetchZaiQuotaReport();
-        const resetAt = report.window.resetAt;
-        if (resetAt !== null) {
-          clockPart = ` - resets ${formatClock(resetAt)} (${formatRemaining(resetAt, "resetting")})`;
-        }
       } catch {
-        // Without a fresh report, hint without the clock part.
+        // Endpoint unreachable (e.g. a 502): the shared cached report
+        // (this process or any other session's, persisted on disk) still
+        // knows the reset clock, and a bounced fired prompt can be
+        // re-queued against it.
+        report = quotaMonitor.getCachedReport()?.report ?? null;
       }
+      const resetAt = report?.window.resetAt ?? null;
+      const clockPart =
+        resetAt === null
+          ? ""
+          : ` - resets ${formatClock(resetAt)} (${formatRemaining(resetAt, "resetting")})`;
       if (fired && report && !hasWindowQuota(report)) {
         firedPrompt = null;
         enqueue(pi, ctx, fired.prompt, report);

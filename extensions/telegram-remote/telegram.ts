@@ -6,7 +6,7 @@
  * Zero pi imports; the bridge (index.ts) maps sessions onto topics.
  */
 
-import { Bot, GrammyError, InlineKeyboard } from "grammy";
+import { Bot, GrammyError, HttpError, InlineKeyboard } from "grammy";
 import { splitHtml } from "./markdown.ts";
 
 export type TelegramMessage = {
@@ -37,9 +37,32 @@ export type AskOptions = {
   accept?: (callback: TelegramCallback) => boolean;
 };
 
+/** How an ask ended: a button answer, "timeout", or undefined (never sent / cancelled). */
+export type TelegramAskOutcome = TelegramCallback | "timeout" | undefined;
+
+/** Cancellable inline-keyboard question (first answer wins across sides). */
+export type TelegramAsk = {
+  /** Settles exactly once with the outcome. */
+  result: Promise<TelegramAskOutcome>;
+  /** Dismiss the question and strip its buttons (the TUI side answered). */
+  cancel: (noteHtml?: string) => void;
+};
+
 export type SendOptions = {
   noLinkPreview?: boolean;
   replyToMessageId?: number;
+};
+
+/** Retry profile override; defaults are tuned for transient network loss. */
+export type RetryOptions = {
+  /** Attempts beyond the first for API-level (GrammyError) failures. */
+  apiRetries?: number;
+  /** Attempts beyond the first for network-level (HttpError) failures. */
+  networkRetries?: number;
+  /** Delay of the first retry; linear for API errors, doubling for network. */
+  baseMs?: number;
+  /** Cap for the doubling network backoff. */
+  maxMs?: number;
 };
 
 export type TransportOptions = {
@@ -47,6 +70,8 @@ export type TransportOptions = {
   chatId: number | string;
   /** Delivery and poll failures land here for a TUI notify; never throws. */
   onError?: (error: Error) => void;
+  /** Retry timings; tests shrink the delays. */
+  retry?: RetryOptions;
 };
 
 /** Another process is long-polling getUpdates for this bot token. */
@@ -61,6 +86,16 @@ export class PollConflictError extends Error {
 const MAX_MESSAGE_CHARS = 4096;
 const SEND_RETRIES = 2;
 const RETRY_BASE_MS = 500;
+// Network-level failures (HttpError) never got a response from Telegram,
+// so retrying harder is safe - at worst a notification duplicates - and
+// rides out DNS/VPN/host-wake blips with capped exponential backoff while
+// API errors keep the short linear backoff.
+const NETWORK_RETRIES = 5;
+const NETWORK_RETRY_MAX_MS = 8000;
+// Bounds a black-holed fetch (stale socket after a host wake) so the
+// network retries above kick in instead of hanging on grammy's 500s
+// default; must stay above grammy's 30s getUpdates long poll.
+const API_TIMEOUT_SECONDS = 90;
 const TOPIC_NAME_LIMIT = 128;
 
 function sleep(ms: number): Promise<void> {
@@ -80,7 +115,7 @@ function isPollConflict(err: unknown): boolean {
 type PendingAsk = {
   datas: Set<string>;
   accept?: (callback: TelegramCallback) => boolean;
-  resolve: (callback: TelegramCallback | undefined) => void;
+  resolve: (outcome: TelegramAskOutcome) => void;
   timer: ReturnType<typeof setTimeout>;
 };
 
@@ -104,6 +139,7 @@ export type CallbackHandler = (callback: TelegramCallback) => void;
 export class TelegramTransport {
   private readonly bot: Bot;
   private readonly options: TransportOptions;
+  private readonly retry: Required<RetryOptions>;
   private onMessage?: MessageHandler;
   private onCallback?: CallbackHandler;
   private polling?: Promise<void>;
@@ -111,7 +147,15 @@ export class TelegramTransport {
 
   constructor(options: TransportOptions) {
     this.options = options;
-    this.bot = new Bot(options.botToken);
+    this.retry = {
+      apiRetries: options.retry?.apiRetries ?? SEND_RETRIES,
+      networkRetries: options.retry?.networkRetries ?? NETWORK_RETRIES,
+      baseMs: options.retry?.baseMs ?? RETRY_BASE_MS,
+      maxMs: options.retry?.maxMs ?? NETWORK_RETRY_MAX_MS,
+    };
+    this.bot = new Bot(options.botToken, {
+      client: { timeoutSeconds: API_TIMEOUT_SECONDS },
+    });
     this.bot.on("message", (ctx) => {
       const media =
         !ctx.message.text ||
@@ -235,41 +279,81 @@ export class TelegramTransport {
     }
   }
 
-  /** Sends an inline-keyboard question; resolves undefined on timeout. */
-  async askInTopic(
+  /**
+   * Sends an inline-keyboard question and returns a cancellable handle.
+   * The result settles with the tapped callback, "timeout", or undefined
+   * when the message could not be sent or the ask was cancelled.
+   */
+  askInTopic(
     topicId: number,
     html: string,
     buttons: AskButton[],
     opts: AskOptions,
-  ): Promise<TelegramCallback | undefined> {
+  ): TelegramAsk {
     const keyboard = new InlineKeyboard();
     for (const button of buttons) keyboard.text(button.label, button.data);
-    let messageId: number;
-    try {
-      const sent = await this.withRetry(() =>
-        this.bot.api.sendMessage(this.options.chatId, html, {
-          message_thread_id: topicId,
-          parse_mode: "HTML",
-          reply_markup: keyboard,
-        }),
-      );
-      messageId = sent.message_id;
-    } catch (err) {
-      this.report(err instanceof Error ? err : new Error(String(err)));
-      throw err instanceof Error ? err : new Error(String(err));
-    }
-    return new Promise<TelegramCallback | undefined>((resolve) => {
-      const timer = setTimeout(
-        () => this.finishAsk(messageId, undefined),
-        opts.timeoutMs,
-      );
-      this.pendingAsks.set(messageId, {
-        datas: new Set(buttons.map((b) => b.data)),
-        accept: opts.accept,
-        resolve,
-        timer,
-      });
+
+    let settled = false;
+    let messageId: number | undefined;
+    let cancelled: { noteHtml?: string } | undefined;
+    let resolveResult: ((outcome: TelegramAskOutcome) => void) | undefined;
+
+    const result = new Promise<TelegramAskOutcome>((resolve) => {
+      resolveResult = (outcome) => {
+        if (settled) return;
+        settled = true;
+        resolve(outcome);
+      };
+      void (async () => {
+        let sent: { message_id: number };
+        try {
+          sent = await this.withRetry(() =>
+            this.bot.api.sendMessage(this.options.chatId, html, {
+              message_thread_id: topicId,
+              parse_mode: "HTML",
+              reply_markup: keyboard,
+            }),
+          );
+        } catch (err) {
+          this.report(err instanceof Error ? err : new Error(String(err)));
+          resolveResult?.(undefined);
+          return;
+        }
+        messageId = sent.message_id;
+        if (cancelled) {
+          // Cancelled while the send was still in flight.
+          this.stripAskButtons(sent.message_id);
+          if (cancelled.noteHtml) {
+            this.appendAskNote(sent.message_id, html, cancelled.noteHtml);
+          }
+          resolveResult?.(undefined);
+          return;
+        }
+        const timer = setTimeout(
+          () => this.finishAsk(sent.message_id, "timeout"),
+          opts.timeoutMs,
+        );
+        this.pendingAsks.set(sent.message_id, {
+          datas: new Set(buttons.map((b) => b.data)),
+          accept: opts.accept,
+          resolve: (outcome) => resolveResult?.(outcome),
+          timer,
+        });
+      })();
     });
+
+    return {
+      result,
+      cancel: (noteHtml?: string) => {
+        if (settled || cancelled) return;
+        cancelled = { noteHtml };
+        if (messageId !== undefined) {
+          this.finishAsk(messageId, undefined);
+          if (noteHtml) this.appendAskNote(messageId, html, noteHtml);
+        }
+        // else: the in-flight send above observes `cancelled` and settles.
+      },
+    };
   }
 
   async createTopic(label: string): Promise<number> {
@@ -310,13 +394,17 @@ export class TelegramTransport {
 
   private finishAsk(
     messageId: number,
-    callback: TelegramCallback | undefined,
+    outcome: TelegramAskOutcome,
   ): void {
     const pending = this.pendingAsks.get(messageId);
     if (!pending) return;
     this.pendingAsks.delete(messageId);
     clearTimeout(pending.timer);
-    pending.resolve(callback);
+    pending.resolve(outcome);
+    this.stripAskButtons(messageId);
+  }
+
+  private stripAskButtons(messageId: number): void {
     void this.bot.api
       .editMessageReplyMarkup(this.options.chatId, messageId, {
         reply_markup: undefined,
@@ -324,17 +412,47 @@ export class TelegramTransport {
       .catch(() => {});
   }
 
+  private appendAskNote(
+    messageId: number,
+    html: string,
+    noteHtml: string,
+  ): void {
+    void this.bot.api
+      .editMessageText(this.options.chatId, messageId, `${html}\n${noteHtml}`, {
+        parse_mode: "HTML",
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * Retries network-level failures (HttpError: DNS, connection resets,
+   * timeouts) far harder than API errors: Telegram was never reached, so
+   * a retry cannot trip over a server-side rejection.
+   */
   private async withRetry<T>(fn: () => Promise<T>): Promise<T> {
     let lastError: unknown;
-    for (let attempt = 0; attempt <= SEND_RETRIES; attempt++) {
-      if (attempt > 0) await sleep(RETRY_BASE_MS * attempt);
+    let failed = 0;
+    for (;;) {
+      if (failed > 0) await sleep(this.retryDelayMs(lastError, failed));
       try {
         return await fn();
       } catch (err) {
         lastError = err;
+        const max =
+          err instanceof HttpError
+            ? this.retry.networkRetries
+            : this.retry.apiRetries;
+        if (failed >= max) throw err;
+        failed++;
       }
     }
-    throw lastError;
+  }
+
+  private retryDelayMs(err: unknown, retry: number): number {
+    if (err instanceof HttpError) {
+      return Math.min(this.retry.baseMs * 2 ** (retry - 1), this.retry.maxMs);
+    }
+    return this.retry.baseMs * retry;
   }
 
   private report(error: Error): void {

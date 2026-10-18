@@ -32,6 +32,7 @@ import { escapeHtml, markdownChunks } from "./markdown.ts";
 import {
   clearRemoteAskProvider,
   setRemoteAskProvider,
+  type RemoteAsk,
   type RemoteAskProvider,
 } from "../lib/remote-ask.ts";
 
@@ -216,6 +217,9 @@ export default function telegramRemote(pi: ExtensionAPI) {
   // Loop guard for bridge-injected user messages (cleared belatedly on
   // purpose: sendUserMessage triggers the turn asynchronously).
   let injecting = false;
+  // Remote asks in flight; gates the ui_prompt_start forward so the topic
+  // does not get a "waiting for input" echo next to its own button message.
+  let askDepth = 0;
 
   function audit(text: string): void {
     runtimeCtx?.ui.notify(text, "info");
@@ -425,16 +429,22 @@ export default function telegramRemote(pi: ExtensionAPI) {
     return "inactive";
   }
 
-  /** Answers gate prompts (extensions/lib/remote-ask) in the topic. */
-  const askProvider: RemoteAskProvider = async (
-    question: string,
-    detail: string | undefined,
-    timeoutMs: number,
-  ): Promise<boolean | undefined> => {
+  /**
+   * Answers gate prompts (extensions/lib/remote-ask) in the topic.
+   * Returns a cancellable handle: askUser races this against a TUI confirm
+   * and cancels the loser, so approvals are answerable from both sides.
+   */
+  const askProvider: RemoteAskProvider = (
+    question,
+    detail,
+    timeoutMs,
+  ): RemoteAsk => {
     const current = active;
     const sender = transport;
     const cfg = config;
-    if (!current || !sender || !cfg) return undefined;
+    if (!current || !sender || !cfg) {
+      return { answer: Promise.resolve(undefined), cancel: () => {} };
+    }
     const html = [
       "<b>approval needed</b>",
       `<pre>${escapeHtml(question)}</pre>`,
@@ -442,30 +452,39 @@ export default function telegramRemote(pi: ExtensionAPI) {
     ]
       .filter(Boolean)
       .join("\n");
-    try {
-      const answer = await sender.askInTopic(
-        current.topicId,
-        html,
-        [
-          { label: "Allow", data: "allow" },
-          { label: "Deny", data: "deny" },
-        ],
-        {
-          timeoutMs: cfg.permissionTimeoutMin
-            ? cfg.permissionTimeoutMin * 60_000
-            : timeoutMs,
-          accept: (callback) => {
-            if (cfg.allowedUserIds.includes(callback.fromUserId)) return true;
-            audit(`ignored telegram callback from user ${callback.fromUserId}`);
-            return false;
-          },
+    askDepth++;
+    const ask = sender.askInTopic(
+      current.topicId,
+      html,
+      [
+        { label: "Allow", data: "allow" },
+        { label: "Deny", data: "deny" },
+      ],
+      {
+        timeoutMs: cfg.permissionTimeoutMin
+          ? cfg.permissionTimeoutMin * 60_000
+          : timeoutMs,
+        accept: (callback) => {
+          if (cfg.allowedUserIds.includes(callback.fromUserId)) return true;
+          audit(`ignored telegram callback from user ${callback.fromUserId}`);
+          return false;
         },
-      );
-      if (!answer) return false; // timeout -> deny
-      return answer.data === "allow";
-    } catch {
-      return undefined; // remote unavailable -> caller falls back to the TUI
-    }
+      },
+    );
+    const done = () => {
+      askDepth--;
+    };
+    void ask.result.then(done, done);
+    return {
+      answer: ask.result.then((outcome) => {
+        if (outcome === undefined) return undefined; // not sent or cancelled
+        if (outcome === "timeout") return false; // fail-safe deny
+        return outcome.data === "allow";
+      }),
+      cancel: (reason) => {
+        ask.cancel(reason ? `<i>${escapeHtml(reason)}</i>` : undefined);
+      },
+    };
   };
 
   function makeTransport(
@@ -836,6 +855,9 @@ export default function telegramRemote(pi: ExtensionAPI) {
     const current = active;
     const sender = transport;
     if (!current || !sender) return;
+    // A two-sided ask already put the question in the topic with buttons;
+    // forwarding "waiting for input" for it would be noise.
+    if (askDepth > 0) return;
     const title = event.title ? `: ${event.title}` : "";
     await sender.sendToTopic(
       current.topicId,
