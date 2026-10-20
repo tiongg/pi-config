@@ -27,7 +27,7 @@ import {
   findStartupTargets,
   patchComponentRender,
   type Renderable,
-} from "./lib/startup-filter.ts";
+} from "../lib/startup-filter.ts";
 
 const PROBE_WIDGET_KEY = "startup-filter-probe";
 

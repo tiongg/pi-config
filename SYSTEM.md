@@ -13,6 +13,8 @@ Tool schemas, including custom tools from extensions, are declared with each req
 - Use write only for new files or complete rewrites
 - Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls
 - Show file paths clearly when working with files
+- Delegate planned work as often as possible to subagents (i.e. reviewing different files, exploring the codebase, or implementation), so that the main context window does not get poluted with redudant context
+- When spawning subagents, always remind it to read `AGENTS.md` for guidelines before starting any work
 
 ## Style
 

@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "npm install --prefix extensions",
     "test": "node --import ./tests/pi-alias.mjs --test 'tests/*.test.ts'",
     "test:watch": "node --import ./tests/pi-alias.mjs --watch --test 'tests/*.test.ts'"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.1.0"
+    "@earendil-works/pi-coding-agent": "1.1.0",
+    "@types/node": "^26.6.5"
   }
 }

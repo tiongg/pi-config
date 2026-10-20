@@ -30,8 +30,8 @@
  * boundary does not exist - there it must never auto-approve anything.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { resolveModel } from "./lib/model-tiers.ts";
-import { askUser } from "./lib/remote-ask.ts";
+import { resolveModel } from "../lib/model-tiers.ts";
+import { askUser } from "../lib/remote-ask.ts";
 
 const CLASSIFIER_TIMEOUT_MS = 20_000;
 const CLASSIFIER_MAX_TOKENS = 2048;

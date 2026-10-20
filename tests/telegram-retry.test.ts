@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 // Deep path as a relative file import: bare "grammy" does not resolve from
-// tests/ (no root node_modules) and package exports block deep specifiers.
+// tests/ (it is hoisted into extensions/node_modules, not the repo root) and
+// package exports block deep specifiers.
 // Default-interop destructure because mod.js re-exports via defineProperty.
-import grammy from "../extensions/telegram-remote/node_modules/grammy/out/mod.js";
+import grammy from "../extensions/node_modules/grammy/out/mod.js";
 import { TelegramTransport } from "../extensions/telegram-remote/telegram.ts";
 
 const { HttpError } = grammy;

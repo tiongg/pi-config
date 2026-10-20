@@ -23,7 +23,7 @@
  * a name lands.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { resolveModel } from "./lib/model-tiers.ts";
+import { resolveModel } from "../lib/model-tiers.ts";
 
 const NAMING_TIMEOUT_MS = 10_000;
 const NAMING_MAX_TOKENS = 1024;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import ext, { classify, fastPathAllow } from "../extensions/auto-approve.ts";
+import ext, { classify, fastPathAllow } from "../extensions/auto-approve/index.ts";
 import { createPiStub, ctxWithStream, textDelta } from "./helpers.ts";
 
 // The extension is inert unless PI_AUTO_APPROVE=1 (sandbox image only);

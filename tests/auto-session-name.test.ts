@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import ext, { generateName, sanitizeName } from "../extensions/auto-session-name.ts";
+import ext, { generateName, sanitizeName } from "../extensions/auto-session-name/index.ts";
 import { ctxWithStream, textDelta } from "./helpers.ts";
 
 type Handler = (event: any, ctx: any) => any;

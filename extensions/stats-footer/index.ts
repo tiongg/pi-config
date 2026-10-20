@@ -67,11 +67,11 @@ import {
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import { getQuotaAdapter } from "./lib/quota/quota-registry.ts";
-import { fetchQuotaReport } from "./lib/quota/quota.service.ts";
-import type { QuotaReport, QuotaWindow } from "./lib/quota/quota.types.ts";
-import { quotaMonitor, trackQuotaProvider } from "./lib/quota-monitor.ts";
-import { formatClock, formatRemaining } from "./lib/time-utils.ts";
+import { getQuotaAdapter } from "../lib/quota/quota-registry.ts";
+import { fetchQuotaReport } from "../lib/quota/quota.service.ts";
+import type { QuotaReport, QuotaWindow } from "../lib/quota/quota.types.ts";
+import { quotaMonitor, trackQuotaProvider } from "../lib/quota-monitor.ts";
+import { formatClock, formatRemaining } from "../lib/time-utils.ts";
 
 type PiModel = NonNullable<ExtensionContext["model"]>;
 

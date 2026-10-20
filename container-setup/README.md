@@ -19,7 +19,7 @@ Requirements and how they map:
 | Explicit extra read permissions | `pid --ro /path` mounts, read-only, at `/ro/<name>` |
 | Git: diffs, local commits | git in image; identity passed via env; `safe.directory` preconfigured |
 | Git: push always manual | No credentials/SSH in container (can't push) **and** hard-blocked by the extension |
-| No approving every CLI call | `auto-approve.ts` classifies with the active provider's fast-tier model; safe → run, risky → one prompt |
+| No approving every CLI call | `auto-approve` classifies with the active provider's fast-tier model; safe → run, risky → one prompt |
 | Deterministic, no way out | Docker boundary. The classifier is UX only; a wrong approval can only affect the container interior |
 
 The earlier finding that motivated this: host-side sandboxing packages hook
@@ -31,9 +31,14 @@ that entire class of bug stops mattering — there is no host path to leak.
 The repo root doubles as the host's `~/.pi/agent`: shared pi config lives
 there, docker machinery stays in `container-setup/`.
 
-- `extensions/` — pi extensions shared by host and container (`auto-approve.ts`
-  classifier, `auto-session-name.ts`, `clear.ts`, `stats-footer.ts`,
-  `step-panel.ts`). auto-approve is inert outside the sandbox image (gated on
+- `extensions/` — pi extensions shared by host and container (`auto-approve`
+  classifier, `auto-session-name`, `clear`, `stats-footer`, `step-panel`, ...).
+  An npm workspace: each extension is a package `extensions/<name>/` with a
+  `package.json` (`pi.extensions: ["./index.ts"]`) and `index.ts`; runtime
+  deps hoist into `extensions/node_modules/`, so they ride along with the
+  mount and the image `COPY` (run `npm install` before `pibuild`). Shared
+  code lives in `extensions/lib/` (plain folder, relative imports). auto-approve
+  is inert outside the sandbox image (gated on
   `PI_AUTO_APPROVE=1`). Helper model calls (classifier, session naming) use
   the active provider's tier model from `extensions/lib/model-tiers.ts`
   (`fast`: zai `glm-5.3-flash`, anthropic `claude-haiku-5-5`), so they bill
@@ -41,9 +46,10 @@ there, docker machinery stays in `container-setup/`.
 - `tests/` — unit tests for the extensions (node:test, zero runtime deps;
   keep test files out of `extensions/`, since pi loads every `.ts` file there
   and the whole directory is mounted into the container)
-- `package.json` — test scripts plus an optional
-  `@earendil-works/pi-coding-agent` devDependency pinned to the image's pi
-  version for editor types; nothing here enters the Docker image
+- `package.json` — test scripts, dev-only deps (`@earendil-works/pi-coding-agent`
+  pinned to the image's pi version, `@types/node`) for editor types, and a
+  `postinstall` that installs the `extensions/` workspace; nothing here
+  enters the Docker image
 - `models-store.json` — zai and anthropic model definitions (no secrets);
   seeded into fresh volumes by the image. Gitignored local state: it also
   exists only on machines where pi has run, so a fresh clone needs a copy
@@ -95,7 +101,7 @@ pid -- -m <provider>/<model>   # pass flags to pi
 
 ## Tests
 
-Zero runtime dependencies: Node 24 runs the TypeScript tests natively, and
+No test framework: Node 24 runs the TypeScript tests natively, and
 `tests/pi-alias.mjs` resolves the `@earendil-works/*` imports to the
 installed pi package the same way pi's own extension loader does.
 
@@ -103,8 +109,8 @@ installed pi package the same way pi's own extension loader does.
 npm test    # from the repo root: node --import ./tests/pi-alias.mjs --test tests/
 ```
 
-(Works without `npm install`; installing the devDependency only adds editor
-types. If pi lives somewhere other than the global npm install, point
+(Run `npm install` once: the telegram tests import `grammy` from
+`extensions/node_modules/`; the devDependencies only add editor types. If pi lives somewhere other than the global npm install, point
 `PI_TEST_ROOT` at its package directory.)
 
 The tests stub `ExtensionAPI`/`ExtensionContext` (see `tests/helpers.ts`)
@@ -134,7 +140,7 @@ ephemeral layer. Restart with `pid` and the project is intact.
   `GIT_AUTHOR_*`/`GIT_COMMITTER_*` env vars — the wrapper reads them, so
   nothing about the host `~/.gitconfig` is exposed.
 - **Push is impossible**: no HTTPS credentials, no SSH keys, no `gh` in the
-  container, and `auto-approve.ts` hard-blocks `git push` patterns
+  container, and `auto-approve` hard-blocks `git push` patterns
   deterministically. Push from the host as usual.
 - `fetch`/`pull` work for public remotes (unauthenticated). Private remotes
   would need credentials, which would weaken the boundary — avoid.

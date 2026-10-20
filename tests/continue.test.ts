@@ -10,7 +10,7 @@ import type {
 import { hasQuota, wakeTime } from "../extensions/lib/quota/quota.utils.ts";
 import { createPiStub } from "./helpers.ts";
 
-// continue.ts persists its queue through the shared state store, which
+// The continue extension persists its queue through the shared state store, which
 // resolves its file from PI_CODING_AGENT_DIR at import time: point it at a
 // scratch dir before the extension loads.
 const agentDir = mkdtempSync(join(tmpdir(), "pi-continue-"));
@@ -25,7 +25,7 @@ const {
   resetAction,
   shouldFireOptimistically,
   syntheticReport,
-} = await import("../extensions/continue.ts");
+} = await import("../extensions/continue/index.ts");
 
 const win = (
   label: string,

@@ -21,6 +21,7 @@ session-manager-config.toml
 
 # Dependencies (test devDependency, installed locally)
 node_modules/
+/package-lock.json
 
 # OS files
 .DS_Store

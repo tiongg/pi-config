@@ -1,6 +1,5 @@
 # TODOs
 
 - Vision
-- Auto remove sessions
-- Schedule prompt
 - /btw
+- Shared db? Sqlite? (For stuff like quota remaining)

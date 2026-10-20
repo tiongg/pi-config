@@ -29,8 +29,8 @@ import {
   formatClock,
   formatRemaining,
   parseWhen,
-} from "./lib/time-utils.ts";
-import { createEventLog, state } from "./lib/state.ts";
+} from "../lib/time-utils.ts";
+import { createEventLog, state } from "../lib/state.ts";
 
 const WIDGET_KEY = "schedule";
 /** State-store key for the persisted slots (survive reloads/restarts). */

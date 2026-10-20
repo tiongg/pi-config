@@ -18,7 +18,7 @@ import {
   statsParts,
   usageLines,
   withQuotaOnLine1,
-} from "../extensions/stats-footer.ts";
+} from "../extensions/stats-footer/index.ts";
 import { plainTheme } from "./helpers.ts";
 
 const usage = (input: number, output: number) => ({

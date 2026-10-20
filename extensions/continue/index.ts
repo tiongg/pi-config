@@ -50,22 +50,22 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { getQuotaAdapter } from "./lib/quota/quota-registry.ts";
-import { quotaRetryDelay } from "./lib/quota/quota.errors.ts";
-import { fetchQuotaReport } from "./lib/quota/quota.service.ts";
-import type { QuotaAdapter, QuotaReport } from "./lib/quota/quota.types.ts";
+import { getQuotaAdapter } from "../lib/quota/quota-registry.ts";
+import { quotaRetryDelay } from "../lib/quota/quota.errors.ts";
+import { fetchQuotaReport } from "../lib/quota/quota.service.ts";
+import type { QuotaAdapter, QuotaReport } from "../lib/quota/quota.types.ts";
 import {
   exhaustedWindows,
   hasQuota,
   wakeTime,
-} from "./lib/quota/quota.utils.ts";
-import { formatClock, formatRemaining } from "./lib/time-utils.ts";
+} from "../lib/quota/quota.utils.ts";
+import { formatClock, formatRemaining } from "../lib/time-utils.ts";
 import {
   type CachedQuota,
   quotaMonitor,
   trackQuotaProvider,
-} from "./lib/quota-monitor.ts";
-import { createEventLog, state } from "./lib/state.ts";
+} from "../lib/quota-monitor.ts";
+import { createEventLog, state } from "../lib/state.ts";
 
 const DEFAULT_PROMPT =
   "Your quota window reset; continue where you left off. Respawn any subagents that were previously used if needed";

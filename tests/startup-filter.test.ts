@@ -8,7 +8,7 @@ import {
   stripAnsi,
   type Renderable,
 } from "../extensions/lib/startup-filter.ts";
-import { default as startupFilter } from "../extensions/startup-filter.ts";
+import { default as startupFilter } from "../extensions/startup-filter/index.ts";
 import { createPiStub } from "./helpers.ts";
 
 const DIM = (text: string) => `\x1b[39m\x1b[2m${text}\x1b[22;39m`;

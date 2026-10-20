@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import ext, { setStateStore } from "../extensions/cleanup.ts";
+import ext, { setStateStore } from "../extensions/cleanup/index.ts";
 import { createStateStore } from "../extensions/lib/state.ts";
 import { createPiStub } from "./helpers.ts";
 

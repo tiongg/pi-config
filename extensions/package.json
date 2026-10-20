@@ -1,0 +1,9 @@
+{
+	"name": "@pi-agent/extensions",
+	"private": true,
+	"type": "module",
+	"workspaces": [
+		"*",
+		"!lib"
+	]
+}
