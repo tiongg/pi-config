@@ -122,4 +122,35 @@ describe("classify", () => {
     const ctx = ctxWithStream("hang");
     assert.equal(await classify(ctx, "cargo build", 25), "ASK");
   });
+
+  it("uses the active provider's fast tier by default", async () => {
+    const ctx = ctxWithStream([textDelta("ALLOW")]);
+    ctx.model = { provider: "zai", id: "glm-5.3" };
+    await classify(ctx, "cargo build");
+    assert.deepEqual(ctx.finds, ["zai/glm-5.3-flash"]);
+  });
+
+  it("uses PI_APPROVAL_PROVIDER/MODEL when both are set", async (t) => {
+    process.env.PI_APPROVAL_PROVIDER = "zai";
+    process.env.PI_APPROVAL_MODEL = "glm-custom";
+    t.after(() => {
+      delete process.env.PI_APPROVAL_PROVIDER;
+      delete process.env.PI_APPROVAL_MODEL;
+    });
+    const ctx = ctxWithStream([textDelta("ALLOW")]);
+    ctx.model = { provider: "anthropic", id: "claude-opus-5-5" };
+    await classify(ctx, "cargo build");
+    assert.deepEqual(ctx.finds, ["zai/glm-custom"]);
+  });
+
+  it("ignores a partial env override", async (t) => {
+    process.env.PI_APPROVAL_PROVIDER = "zai";
+    t.after(() => {
+      delete process.env.PI_APPROVAL_PROVIDER;
+    });
+    const ctx = ctxWithStream([textDelta("ALLOW")]);
+    ctx.model = { provider: "anthropic", id: "claude-opus-5-5" };
+    await classify(ctx, "cargo build");
+    assert.deepEqual(ctx.finds, ["anthropic/claude-haiku-5-5"]);
+  });
 });

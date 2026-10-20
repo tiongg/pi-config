@@ -1,10 +1,7 @@
 {
   "lastChangelogVersion": "1.1.0",
-  "defaultProvider": "zai",
-  "defaultModel": "glm-5.3",
-  "packages": [
-    "npm:pi-permission-system",
-    "npm:pi-sandbox",
-    "npm:pi-subagents"
-  ]
+  "defaultProvider": "anthropic",
+  "defaultModel": "claude-opus-5-5",
+  "defaultThinkingLevel": "high",
+  "packages": ["npm:pi-permission-system", "npm:pi-sandbox", "npm:pi-subagents"]
 }

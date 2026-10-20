@@ -2,14 +2,21 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { calculateContextTokens } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import type {
+  QuotaReport,
+  QuotaWindow,
+} from "../extensions/lib/quota/quota.types.ts";
 import {
   computeStats,
   extensionStatusLine,
+  formatCountdown,
   formatTokens,
   modelBaseText,
   pwdLineText,
+  quotaText,
   statsAndModelLine,
   statsParts,
+  usageLines,
   withQuotaOnLine1,
 } from "../extensions/stats-footer.ts";
 import { plainTheme } from "./helpers.ts";
@@ -219,6 +226,142 @@ describe("statsAndModelLine", () => {
   it("drops the model before dropping the stats", () => {
     const line = statsAndModelLine(["AAAAA"], model, "", false, 7, plainTheme);
     assert.equal(line, "AAAAA");
+  });
+});
+
+describe("quotaText", () => {
+  const HOUR = 3_600_000;
+  const win = (
+    label: string,
+    percent: number,
+    resetAt: number | null,
+    blocking = true,
+  ): QuotaWindow => ({ label, percent, resetAt, blocking });
+  const anthropic = (...windows: QuotaWindow[]): QuotaReport => ({
+    provider: "anthropic",
+    windows,
+  });
+  /** Theme that tags each colored span, to check per-segment colors. */
+  const taggedTheme: any = {
+    fg: (color: string, text: string) => `<${color}>${text}</>`,
+  };
+  const bar = (filled: number) => `${"\u25ae".repeat(filled)}${"\u25af".repeat(20 - filled)}`;
+
+  it("keeps the 5h bar and appends the weekly window as a compact segment", () => {
+    const r = anthropic(win("5h", 22, Date.now() + 4 * HOUR), win("wk", 13, Date.now() + 50 * HOUR));
+    const text = quotaText(r, "anthropic", false, plainTheme);
+    assert.match(
+      text,
+      new RegExp(`^${bar(4)} 22% \\d{2}:\\d{2} \\(\\dh\\d{2}m\\) \u00b7 wk 13%$`),
+    );
+  });
+
+  it("colors each segment by its own percentage", () => {
+    const r = anthropic(win("5h", 10, null), win("wk", 85, null), win("extra", 60, null));
+    assert.equal(
+      quotaText(r, "anthropic", false, taggedTheme),
+      `<success>${bar(2)} 10%</><dim> \u00b7 </><error>wk 85%</><dim> \u00b7 </><warning>extra 60%</>`,
+    );
+  });
+
+  it("collapses to the exhausted weekly window with its reset day and countdown", () => {
+    const resetAt = Date.now() + 51 * HOUR + 30 * 60_000;
+    const r = anthropic(win("5h", 40, Date.now() + HOUR), win("wk", 100, resetAt));
+    const text = quotaText(r, "anthropic", false, plainTheme);
+    assert.match(text, /^wk 100% (Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{2}:\d{2} \(2d3h\)$/);
+    assert.equal(
+      quotaText(r, "anthropic", false, taggedTheme).startsWith("<error>wk 100%"),
+      true,
+    );
+  });
+
+  it("shows an exhausted window without a reset clock when it is unknown", () => {
+    const r = anthropic(win("5h", 40, null), win("extra", 100, null));
+    assert.equal(quotaText(r, "anthropic", false, plainTheme), "extra 100%");
+  });
+
+  it("keeps only the primary segment in the narrow layout", () => {
+    const r = anthropic(win("5h", 50, null), win("wk", 13, null));
+    assert.equal(quotaText(r, "anthropic", false, plainTheme, true), `${bar(10)} 50%`);
+  });
+
+  it("leaves non-blocking windows out of the footer", () => {
+    const r: QuotaReport = {
+      provider: "zai",
+      windows: [win("5h", 0, null), win("monthly", 100, Date.now() + HOUR, false)],
+    };
+    assert.equal(quotaText(r, "zai", false, plainTheme), `${bar(0)} 0%`);
+  });
+
+  it("dims stale data with a marker", () => {
+    const r = anthropic(win("5h", 10, null), win("wk", 85, null));
+    assert.equal(
+      quotaText(r, "anthropic", true, taggedTheme),
+      `<dim>${bar(2)} 10% \u00b7 wk 85%*</>`,
+    );
+  });
+
+  it("hides without an adapter, a report, or a report for the active provider", () => {
+    const r = anthropic(win("5h", 10, null));
+    assert.equal(quotaText({ ...r, provider: "openai" }, "openai", false, plainTheme), "");
+    assert.equal(quotaText(null, "anthropic", false, plainTheme), "");
+    assert.equal(quotaText(r, "zai", false, plainTheme), "");
+    assert.equal(quotaText(r, undefined, false, plainTheme), "");
+  });
+});
+
+describe("formatCountdown", () => {
+  it("uses hours and minutes within a day and days and hours beyond", () => {
+    assert.equal(formatCountdown(Date.now() + 45 * 60_000), "45m");
+    assert.equal(formatCountdown(Date.now() + 4 * 3_600_000 + 2 * 60_000 + 30_000), "4h03m");
+    assert.equal(formatCountdown(Date.now() + 27 * 3_600_000 + 30_000), "1d3h");
+    assert.equal(formatCountdown(Date.now() - 1_000), "resetting");
+  });
+});
+
+describe("usageLines", () => {
+  const now = Date.now();
+
+  it("lists the plan and every window with units and resets", () => {
+    const monthlyReset = now + 20 * 86_400_000;
+    const lines = usageLines(
+      {
+        provider: "zai",
+        plan: "lite",
+        windows: [
+          { label: "5h", percent: 42, resetAt: now + 2 * 3_600_000, blocking: true },
+          {
+            label: "monthly",
+            percent: 10,
+            resetAt: monthlyReset,
+            blocking: false,
+            used: 100,
+            total: 1000,
+          },
+        ],
+      },
+      now,
+    );
+    assert.equal(lines[0], "zai quota");
+    assert.equal(lines[1], "plan: lite");
+    assert.match(lines[2], /^5h: 42% used, resets \d{2}:\d{2} \(2h00m\)$/);
+    assert.equal(
+      lines[3],
+      `monthly: 10% used (100/1000), resets ${new Date(monthlyReset).toLocaleString()}`,
+    );
+  });
+
+  it("skips the plan and reset when unknown", () => {
+    assert.deepEqual(
+      usageLines(
+        {
+          provider: "anthropic",
+          windows: [{ label: "extra", percent: 33.4, resetAt: null, blocking: true }],
+        },
+        now,
+      ),
+      ["anthropic quota", "extra: 33% used"],
+    );
   });
 });
 

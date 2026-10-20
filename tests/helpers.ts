@@ -33,13 +33,21 @@ export function createPiStub() {
 /** Passthrough theme: rendered strings stay plain text, widths stay exact. */
 export const plainTheme: any = { fg: (_color: string, text: string) => text };
 
-/** modelRegistry stub whose streamSimple replays `events`; "hang" never yields. */
+/**
+ * modelRegistry stub whose streamSimple replays `events`; "hang" never yields.
+ * find() resolves any model and records each lookup as "provider/id".
+ */
 export function ctxWithStream(events: any[] | "hang") {
   let calls = 0;
+  const finds: string[] = [];
   return {
     calls: () => calls,
+    finds,
     modelRegistry: {
-      find: () => ({ id: "glm-test-flash" }),
+      find: (provider: string, id: string) => {
+        finds.push(`${provider}/${id}`);
+        return { provider, id };
+      },
       streamSimple: () => {
         calls++;
         return (async function* () {

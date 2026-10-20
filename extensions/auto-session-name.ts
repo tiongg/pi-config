@@ -1,9 +1,9 @@
 /**
  * pi auto-session-name extension
  *
- * Names fresh sessions from their first prompt using a fast model
- * (zai glm-5.3-flash), so the /resume picker shows a real title instead
- * of the first-message preview.
+ * Names fresh sessions from their first prompt using the active provider's
+ * fast-tier model (see lib/model-tiers.ts), so the /resume picker shows a
+ * real title instead of the first-message preview.
  *
  * Behavior:
  *   - Triggers on the first user prompt of a session that has no prior
@@ -23,9 +23,8 @@
  * a name lands.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { resolveModel } from "./lib/model-tiers.ts";
 
-const NAMING_PROVIDER = "zai";
-const NAMING_MODEL = "glm-5.3-flash";
 const NAMING_TIMEOUT_MS = 10_000;
 const NAMING_MAX_TOKENS = 1024;
 const INPUT_CHAR_LIMIT = 4000;
@@ -68,7 +67,7 @@ export async function generateName(
 ): Promise<string | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const model = ctx.modelRegistry.find(NAMING_PROVIDER, NAMING_MODEL);
+    const model = resolveModel(ctx, "fast");
     if (!model) return;
 
     const shown =

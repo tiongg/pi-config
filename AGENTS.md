@@ -13,4 +13,4 @@
 
 - Prefer `type` over `interfaces`
 - Put shared utility files in the `extentions/lib` directory
-- Split files into logical seperatations whenever possible. For instance, a file for types like `telegram.types.ts`, or a file for http calls like `glm.service.ts`.
+- Split files into logical seperatations whenever possible. For instance, a file for types like `telegram.types.ts`, or a file for http calls like `zai.service.ts`.

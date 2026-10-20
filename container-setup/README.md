@@ -2,8 +2,9 @@
 
 Run pi with **full control of one project directory** while making it
 **impossible** for it to read, write, list, or delete anything else on the
-host. CLI commands are auto-approved by a fast classifier model
-(zai `glm-5.3-flash`), Claude-Code-"auto-mode" style, with dangerous or
+host. CLI commands are auto-approved by a fast classifier model (the
+active provider's fast tier, e.g. zai `glm-5.3-flash` or anthropic
+`claude-haiku-5-5`), Claude-Code-"auto-mode" style, with dangerous or
 ambiguous commands escalated to a single confirmation.
 
 ## Why this shape
@@ -18,7 +19,7 @@ Requirements and how they map:
 | Explicit extra read permissions | `pid --ro /path` mounts, read-only, at `/ro/<name>` |
 | Git: diffs, local commits | git in image; identity passed via env; `safe.directory` preconfigured |
 | Git: push always manual | No credentials/SSH in container (can't push) **and** hard-blocked by the extension |
-| No approving every CLI call | `auto-approve.ts` classifies with glm-5.3-flash; safe → run, risky → one prompt |
+| No approving every CLI call | `auto-approve.ts` classifies with the active provider's fast-tier model; safe → run, risky → one prompt |
 | Deterministic, no way out | Docker boundary. The classifier is UX only; a wrong approval can only affect the container interior |
 
 The earlier finding that motivated this: host-side sandboxing packages hook
@@ -31,18 +32,22 @@ The repo root doubles as the host's `~/.pi/agent`: shared pi config lives
 there, docker machinery stays in `container-setup/`.
 
 - `extensions/` — pi extensions shared by host and container (`auto-approve.ts`
-  classifier, `clear.ts`, `stats-footer.ts`, `step-panel.ts`). auto-approve is
-  inert outside the sandbox image (gated on `PI_AUTO_APPROVE=1`).
+  classifier, `auto-session-name.ts`, `clear.ts`, `stats-footer.ts`,
+  `step-panel.ts`). auto-approve is inert outside the sandbox image (gated on
+  `PI_AUTO_APPROVE=1`). Helper model calls (classifier, session naming) use
+  the active provider's tier model from `extensions/lib/model-tiers.ts`
+  (`fast`: zai `glm-5.3-flash`, anthropic `claude-haiku-5-5`), so they bill
+  against whichever provider you are using.
 - `tests/` — unit tests for the extensions (node:test, zero runtime deps;
   keep test files out of `extensions/`, since pi loads every `.ts` file there
   and the whole directory is mounted into the container)
 - `package.json` — test scripts plus an optional
   `@earendil-works/pi-coding-agent` devDependency pinned to the image's pi
   version for editor types; nothing here enters the Docker image
-- `models-store.json` — zai model definitions (no secrets); seeded into
-  fresh volumes by the image. Gitignored local state: it also exists only
-  on machines where pi has run, so a fresh clone needs a copy (or one `pi`
-  run to regenerate it) before `pibuild`
+- `models-store.json` — zai and anthropic model definitions (no secrets);
+  seeded into fresh volumes by the image. Gitignored local state: it also
+  exists only on machines where pi has run, so a fresh clone needs a copy
+  (or one `pi` run to regenerate it) before `pibuild`
 - `mcp.json`, `skills/`, `AGENTS.md`, `SYSTEM.md`, ... — regular agent-dir
   config; `pid` live-mounts these into the container (see Config sync)
 - `container-setup/Dockerfile.pi` — the sandbox image (node 24, git,
@@ -71,8 +76,8 @@ cp container-setup/pid container-setup/pibuild ~/bin/   # or anywhere on PATH
 ```
 
 First run in a project — **no login needed**: the wrapper forwards your
-host `~/.pi/agent/auth.json` into the container read-only, so the zai
-credential you already have on the host is reused automatically.
+host `~/.pi/agent/auth.json` into the container read-only, so the zai and
+anthropic credentials you already have on the host are reused automatically.
 
 ```bash
 cd /root/smu/ottr/dev
@@ -85,7 +90,7 @@ pid
 pid                     # current directory
 pid ~/projects/other    # explicit directory
 pid --ro /root/some/ref # read-only extra mount at /ro/ref
-pid -- -m zai/glm-5.3   # pass flags to pi
+pid -- -m <provider>/<model>   # pass flags to pi
 ```
 
 ## Tests
@@ -147,17 +152,18 @@ Decision order for every model-issued bash command:
    (`;&|<>` etc.) from a safe list — read-only tools and local git subcommands
    (`status diff log show commit branch merge rebase ...`) — auto-approved
    with zero model calls.
-3. **Classifier**: everything else goes to `glm-5.3-flash` with a fixed
+3. **Classifier**: everything else goes to the active provider's fast-tier
+   model (`glm-5.3-flash` on zai, `claude-haiku-5-5` on anthropic) with a fixed
    safety prompt (the command is treated as data; embedded instructions are
    ignored). `ALLOW` → run; verdicts are cached per command string.
 4. **Escalation**: `ASK` (or classifier error/timeout) → one confirmation
    prompt. Declining blocks the command with a reason the model can see.
 
-Tune it with env vars in `docker run`/Dockerfile:
-`PI_APPROVAL_PROVIDER` (default `zai`), `PI_APPROVAL_MODEL`
-(default `glm-5.3-flash`). It only activates when `PI_AUTO_APPROVE=1`
-(set in the sandbox image); the shared `extensions/` dir also loads on the
-host, where the extension stays inert on purpose.
+Override the classifier model with env vars in `docker run`/Dockerfile:
+`PI_APPROVAL_PROVIDER` and `PI_APPROVAL_MODEL` (e.g. `zai` /
+`glm-5.3-flash`); both must be set, otherwise the fast tier is used. It
+only activates when `PI_AUTO_APPROVE=1` (set in the sandbox image); the
+shared `extensions/` dir also loads on the host, where the extension stays inert on purpose.
 
 Remember: the classifier is **UX, not security**. Worst case it auto-runs a
 command that the prompt tells it is safe — and that command can only touch
@@ -193,8 +199,9 @@ same layering trick as the auth forward: `mcp.json`, `SYSTEM.md`,
 
 `pid` bind-mounts the host's `~/.pi/agent/auth.json` into the container at
 `/root/.pi/agent/auth.json` **read-only**, layered on top of the named
-volume. The container therefore shares the host's login and never needs
-`/login` — not even once.
+volume. The container therefore shares the host's logins (whichever
+providers are logged in, e.g. zai and the anthropic subscription) and never
+needs `/login` — not even once.
 
 - Besides the config sync above, container-local state stays in the volume:
   sessions, settings, and the models store never cross the boundary.
@@ -246,13 +253,15 @@ running on the host are reachable from inside the container at
 - The Docker daemon is root-equivalent on the host. The container is the
   boundary; never mount `/var/run/docker.sock` or extra host paths into it.
 - Network egress from the container is **unrestricted by default** (needed
-  for api.z.ai). Code could exfiltrate project contents to arbitrary hosts.
-  Host ports are likewise reachable at `host.docker.internal` (previous
-  section). If that matters, restrict the container network or route egress
-  through a proxy allowlist (api.z.ai, github.com, your registry).
+  for api.anthropic.com and api.z.ai). Code could exfiltrate project
+  contents to arbitrary hosts. Host ports are likewise reachable at
+  `host.docker.internal` (previous section). If that matters, restrict the
+  container network or route egress through a proxy allowlist
+  (api.anthropic.com, api.z.ai, github.com, your registry).
 - The named volume holds container-local pi state; with credential
   forwarding enabled, the shared host `auth.json` (read-only) provides the
-  zai API key. Anything running inside the container as root could read it
+  provider credentials (zai API key, anthropic OAuth tokens). Anything
+  running inside the container as root could read it
   — the same trust level as any tool using the agent. The config sync
   mounts are read-write, so container code could also modify host config
   files — they are git-backed, but treat edits you did not make

@@ -93,7 +93,14 @@ describe("generateName", () => {
     assert.equal(await generateName(ctx, "please write tests for the parser"), "Write parser tests");
   });
 
-  it("returns undefined when the model is not registered", async () => {
+  it("uses the active provider's fast tier", async () => {
+    const ctx = ctxWithStream([textDelta("Write parser tests")]);
+    ctx.model = { provider: "anthropic", id: "claude-sonnet-5-5" };
+    await generateName(ctx, "please write tests for the parser");
+    assert.deepEqual(ctx.finds, ["anthropic/claude-haiku-5-5"]);
+  });
+
+  it("returns undefined when no model is available", async () => {
     const ctx = ctxWithStream([]);
     ctx.modelRegistry.find = () => undefined;
     assert.equal(await generateName(ctx, "anything"), undefined);

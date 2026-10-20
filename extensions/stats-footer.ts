@@ -6,7 +6,8 @@
  *   line 2: In {input} Out {output} | ▲ {step} | {context}/{window}    {model}
  *   line 3: extension statuses
  *
- * Below 60 columns: cwd line, quota bar, stats; the model name hides.
+ * Below 60 columns: cwd line, quota bar, stats; the model name and the
+ * secondary quota segments hide.
  *
  * - In / Out : cumulative session input / output tokens, aggregated exactly
  *              like the built-in footer (assistant, toolResult, usage,
@@ -28,21 +29,26 @@
  * (cached by session id / leaf / entry count / model), and message_end and
  * agent_end events nudge a re-render.
  *
- * GLM quota: when the active provider is zai, the 5-hour coding-plan window
- * renders right-aligned on line 1 as a bar with percentage, local reset
- * clock time, and remaining time. The quota is account-wide, so the data
- * comes from the shared monitor in lib/quota-monitor.ts: while the footer
+ * Quota: when the active provider has a quota adapter (lib/quota), its
+ * 5-hour window renders right-aligned on line 1 as a bar with percentage,
+ * local reset clock time, and remaining time, followed by compact
+ * segments for the other blocking windows (" · wk 13%"). When one of
+ * those is exhausted the 5h bar collapses and only that window shows,
+ * with its reset day/clock and remaining time. Non-blocking windows (zai
+ * monthly) stay out of the footer. The quota is account-wide, so the data
+ * comes from the shared monitor in lib/quota-monitor.ts, pointed at the
+ * active provider on session start and model change: while the footer
  * is installed it subscribes (keeping one poll loop alive for all
  * extensions), the monitor polls every 5 minutes mid-window, at most every
  * minute while exhausted, and every 15s through a reset, plus a nudge
  * after each turn; the countdown recomputes from the cached reset time on
  * a 1-minute render tick. A failed fetch keeps the last data (dim, `*`
- * marker); the failure logs once per streak, then stays quiet. The bar
- * hides when the provider is not zai or no fetch ever succeeded.
- * /glm-usage prints both quota windows and the plan level. With no usage in
- * the current window the API omits the window reset time; the bar then
- * shows 0% without a countdown (the next request starts a fresh window) -
- * it must not borrow the monthly period reset.
+ * marker); the failure logs once per streak, then stays quiet. The quota
+ * hides when the provider has no adapter or no fetch ever succeeded.
+ * /usage [provider] prints every window and the plan of the active (or
+ * named) provider. With no usage in the current window the API omits the
+ * window reset time; the bar then shows 0% without a countdown (the next
+ * request starts a fresh window).
  *
  * The pwd line shows only the last cwd segment and git branch (near-white,
  * session name dim); the model name and thinking level are near-white;
@@ -61,8 +67,11 @@ import {
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import { fetchZaiQuotaReport, type QuotaInfo } from "./lib/zai-utils.ts";
-import { quotaMonitor } from "./lib/quota-monitor.ts";
+import { getQuotaAdapter } from "./lib/quota/quota-registry.ts";
+import { fetchQuotaReport } from "./lib/quota/quota.service.ts";
+import type { QuotaReport, QuotaWindow } from "./lib/quota/quota.types.ts";
+import { quotaMonitor, trackQuotaProvider } from "./lib/quota-monitor.ts";
+import { formatClock, formatRemaining } from "./lib/time-utils.ts";
 
 type PiModel = NonNullable<ExtensionContext["model"]>;
 
@@ -103,41 +112,124 @@ function sanitizeStatusText(text: string): string {
     .trim();
 }
 
-function formatClock(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
 // ---------------------------------------------------------------------------
-// GLM (zai) coding-plan quota. Fetching, polling cadence, and reset
-// detection live in the shared monitor (lib/quota-monitor.ts); this layer
-// only caches the latest report and renders it.
+// Provider quota. Fetching, polling cadence, and reset detection live in the
+// shared monitor (lib/quota-monitor.ts); this layer only caches the latest
+// report and renders it.
 // ---------------------------------------------------------------------------
 
-let quotaInfo: QuotaInfo | null = null;
+let quotaReport: QuotaReport | null = null;
 let quotaStale = false;
 let quotaFailureLogged = false;
 
-function formatRemaining(resetAt: number): string {
+const DAY_MS = 86_400_000;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** Countdown that switches to days past 24h: "45m", "4h03m", "2d3h". */
+export function formatCountdown(resetAt: number): string {
   const minutes = Math.ceil((resetAt - Date.now()) / 60_000);
-  if (minutes <= 0) return "resetting";
-  if (minutes < 60) return `${minutes}m`;
-  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
+  if (minutes < 1440) return formatRemaining(resetAt, "resetting");
+  return `${Math.floor(minutes / 1440)}d${Math.floor((minutes % 1440) / 60)}h`;
 }
 
-function quotaBarText(theme: Theme): string {
-  if (!quotaInfo) return "";
-  const { percent, resetAt } = quotaInfo;
+/** Reset clock, prefixed with the weekday once it is a day or more away. */
+function formatResetClock(resetAt: number): string {
+  const clock = formatClock(resetAt);
+  return resetAt - Date.now() >= DAY_MS
+    ? `${WEEKDAYS[new Date(resetAt).getDay()]} ${clock}`
+    : clock;
+}
+
+const quotaColor = (percent: number) =>
+  percent >= 80 ? "error" : percent >= 50 ? "warning" : "success";
+
+type QuotaSegment = { text: string; percent: number };
+
+function barSegment(w: QuotaWindow): QuotaSegment {
   const width = 20;
-  const filled = Math.min(width, Math.round((percent / 100) * width));
+  const filled = Math.min(width, Math.round((w.percent / 100) * width));
   const bar = `${"▮".repeat(filled)}${"▯".repeat(width - filled)}`;
-  const color = percent >= 80 ? "error" : percent >= 50 ? "warning" : "success";
   const countdown =
-    resetAt === null
+    w.resetAt === null
       ? ""
-      : ` ${formatClock(resetAt)} (${formatRemaining(resetAt)})`;
-  const text = `${bar} ${percent}%${countdown}`;
-  return quotaStale ? theme.fg("dim", `${text}*`) : theme.fg(color, text);
+      : ` ${formatClock(w.resetAt)} (${formatRemaining(w.resetAt, "resetting")})`;
+  return {
+    text: `${bar} ${Math.round(w.percent)}%${countdown}`,
+    percent: w.percent,
+  };
+}
+
+function compactSegment(w: QuotaWindow, withReset: boolean): QuotaSegment {
+  const reset =
+    withReset && w.resetAt !== null
+      ? ` ${formatResetClock(w.resetAt)} (${formatCountdown(w.resetAt)})`
+      : "";
+  return {
+    text: `${w.label} ${Math.round(w.percent)}%${reset}`,
+    percent: w.percent,
+  };
+}
+
+/**
+ * The footer quota for the active provider: the 5h bar plus compact
+ * segments for the other blocking windows, or only the first exhausted
+ * non-5h window (with its reset) since the 5h headroom is moot then.
+ * Empty when the provider has no adapter or no report for it exists yet.
+ * `primaryOnly` drops the secondary segments for the narrow layout.
+ */
+export function quotaText(
+  report: QuotaReport | null,
+  provider: string | undefined,
+  stale: boolean,
+  theme: Theme,
+  primaryOnly = false,
+): string {
+  if (!report || !getQuotaAdapter(provider) || report.provider !== provider) {
+    return "";
+  }
+  const blocking = report.windows.filter((w) => w.blocking);
+  const exhausted = blocking.find((w) => w.label !== "5h" && w.percent >= 100);
+  const fiveHour = blocking.find((w) => w.label === "5h");
+  const segments = exhausted
+    ? [compactSegment(exhausted, true)]
+    : [
+        ...(fiveHour ? [barSegment(fiveHour)] : []),
+        ...blocking
+          .filter((w) => w !== fiveHour)
+          .map((w) => compactSegment(w, false)),
+      ];
+  const shown = primaryOnly ? segments.slice(0, 1) : segments;
+  if (shown.length === 0) return "";
+  if (stale) {
+    return theme.fg("dim", `${shown.map((s) => s.text).join(" · ")}*`);
+  }
+  return shown
+    .map((s) => theme.fg(quotaColor(s.percent), s.text))
+    .join(theme.fg("dim", " · "));
+}
+
+/** Reset suffix for /usage: clock and countdown within a day, otherwise
+ * the locale date. */
+function usageResetText(resetAt: number | null, now: number): string {
+  if (resetAt === null) return "";
+  return resetAt - now < DAY_MS
+    ? `, resets ${formatClock(resetAt)} (${formatRemaining(resetAt, "resetting")})`
+    : `, resets ${new Date(resetAt).toLocaleString()}`;
+}
+
+/** /usage output: the plan (if any) and every window with its percent,
+ * used/total when known, and reset. */
+export function usageLines(report: QuotaReport, now = Date.now()): string[] {
+  const lines = [`${report.provider} quota`];
+  if (report.plan) lines.push(`plan: ${report.plan}`);
+  for (const w of report.windows) {
+    const units =
+      w.used != null && w.total != null ? ` (${w.used}/${w.total})` : "";
+    lines.push(
+      `${w.label}: ${Math.round(w.percent)}% used${units}${usageResetText(w.resetAt, now)}`,
+    );
+  }
+  return lines;
 }
 
 // ---------------------------------------------------------------------------
@@ -370,10 +462,7 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
       setTimeout(() => tui.requestRender(), 0);
     });
     const unsubQuotaReport = quotaMonitor.on("report", (report) => {
-      quotaInfo = {
-        percent: report.window.percent,
-        resetAt: report.window.resetAt,
-      };
+      quotaReport = report;
       quotaStale = false;
       quotaFailureLogged = false;
       tui.requestRender();
@@ -381,7 +470,7 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
     const unsubQuotaError = quotaMonitor.on("error", (err) => {
       // Keep showing the last known window; mark it stale. The first
       // failure of a streak logs once - a persistent outage must not spam.
-      if (quotaInfo) quotaStale = true;
+      if (quotaReport) quotaStale = true;
       if (!quotaFailureLogged) {
         quotaFailureLogged = true;
         console.log(`[stats-footer] quota fetch failed: ${err.message}`);
@@ -390,7 +479,7 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
     });
     const unsubAgentEnd = pi.on("agent_end", () => {
       tui.requestRender();
-      if (ctx.model?.provider === "zai") quotaMonitor.refresh();
+      quotaMonitor.refresh();
     });
     // The 1-minute tick re-renders so the cached countdown stays fresh
     // while idle.
@@ -444,10 +533,16 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
         ];
 
         if (width < 60) {
-          // Narrow: quota bar above the stats; the model name hides.
-          if (ctx.model?.provider === "zai" && quotaInfo) {
-            lines.push(truncateToWidth(quotaBarText(theme), width, ""));
-          }
+          // Narrow: primary quota segment above the stats; the model name
+          // and the secondary quota segments hide.
+          const quota = quotaText(
+            quotaReport,
+            ctx.model?.provider,
+            quotaStale,
+            theme,
+            true,
+          );
+          if (quota) lines.push(truncateToWidth(quota, width, ""));
           lines.push(
             truncateToWidth(
               statsParts(s, theme).join(theme.fg("dim", " | ")),
@@ -457,10 +552,12 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
           );
         } else {
           // Wide: quota right-aligned on line 1, model right-aligned on line 2.
-          const quota =
-            ctx.model?.provider === "zai" && quotaInfo
-              ? quotaBarText(theme)
-              : "";
+          const quota = quotaText(
+            quotaReport,
+            ctx.model?.provider,
+            quotaStale,
+            theme,
+          );
           if (quota) lines[0] = withQuotaOnLine1(lines[0], quota, width, theme);
           lines.push(
             statsAndModelLine(
@@ -492,9 +589,14 @@ export default function statsFooterExtension(pi: ExtensionAPI) {
   // Install on startup and re-install after every session switch
   // (/new, /resume, /fork, /clone) and /reload - pi resets custom UI then.
   pi.on("session_start", (_event, ctx) => {
+    trackQuotaProvider(ctx.model?.provider, ctx.modelRegistry);
     if (!enabled || ctx.mode !== "tui") return;
-    if (ctx.model?.provider === "zai") quotaMonitor.refresh();
+    quotaMonitor.refresh();
     installStatsFooter(pi, ctx);
+  });
+
+  pi.on("model_select", (event, ctx) => {
+    trackQuotaProvider(event.model.provider, ctx.modelRegistry);
   });
 
   pi.registerCommand("stats-footer", {
@@ -511,34 +613,21 @@ export default function statsFooterExtension(pi: ExtensionAPI) {
     },
   });
 
-  pi.registerCommand("glm-usage", {
-    description: "Show GLM coding-plan quota (5h window and period usage)",
-    handler: async (_args, ctx) => {
+  pi.registerCommand("usage", {
+    description: "Show quota windows of the active provider (or /usage <provider>)",
+    handler: async (args, ctx) => {
+      const provider = args.trim() || ctx.model?.provider;
+      const adapter = getQuotaAdapter(provider);
+      if (!adapter) {
+        ctx.ui.notify(`no quota info for ${provider ?? "(no model)"}`, "error");
+        return;
+      }
       try {
-        const report = await fetchZaiQuotaReport();
-        const w = report.window;
-        const lines = [
-          `GLM plan: ${report.level}`,
-          w.resetAt === null
-            ? `5h window: ${w.percent}% used (no active window)`
-            : `5h window: ${w.percent}% used, resets ${formatClock(w.resetAt)} (${formatRemaining(w.resetAt)})`,
-        ];
-        const p = report.period;
-        if (p) {
-          const units =
-            p.used !== null && p.total !== null
-              ? ` (${p.used}/${p.total} units)`
-              : "";
-          const reset =
-            p.resetAt !== null
-              ? `, resets ${new Date(p.resetAt).toLocaleString()}`
-              : "";
-          lines.push(`Period quota: ${p.percent}% used${units}${reset}`);
-        }
-        ctx.ui.notify(lines.join("\n"), "info");
+        const report = await fetchQuotaReport(adapter, ctx.modelRegistry);
+        ctx.ui.notify(usageLines(report).join("\n"), "info");
       } catch (err) {
         ctx.ui.notify(
-          `GLM quota unavailable: ${err instanceof Error ? err.message : err}`,
+          `${adapter.provider} quota unavailable: ${err instanceof Error ? err.message : err}`,
           "error",
         );
       }

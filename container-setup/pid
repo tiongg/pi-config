@@ -5,7 +5,7 @@
 #   pid                     sandbox the current directory
 #   pid ~/projects/foo      sandbox that directory
 #   pid --ro /some/path     additionally expose /some/path READ-ONLY at /ro/<name>
-#   pid -- -m zai/glm-5.3   pass arguments through to pi (after `--`)
+#   pid -- -m <provider>/<model>   pass arguments through to pi (after `--`)
 #
 # Environment overrides:
 #   PID_IMAGE       docker image  (default: pi-sandbox)
