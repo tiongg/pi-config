@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, it, mock } from "node:test";
 import {
   anthropicQuotaAdapter,
@@ -6,6 +9,11 @@ import {
   isAnthropicQuotaError,
   parseAnthropicUsageBody,
 } from "../extensions/lib/quota/anthropic.service.ts";
+import {
+  parseRetryAfter,
+  QuotaFetchError,
+  quotaRetryDelay,
+} from "../extensions/lib/quota/quota.errors.ts";
 import { getQuotaAdapter } from "../extensions/lib/quota/quota-registry.ts";
 import { fetchQuotaReport } from "../extensions/lib/quota/quota.service.ts";
 import type { QuotaReport, QuotaWindow } from "../extensions/lib/quota/quota.types.ts";
@@ -20,6 +28,10 @@ import {
   parseZaiQuotaBody,
   zaiQuotaAdapter,
 } from "../extensions/lib/quota/zai.service.ts";
+import { createStateStore } from "../extensions/lib/state.ts";
+
+const tempStore = () =>
+  createStateStore(join(mkdtempSync(join(tmpdir(), "quota-")), "state.json"));
 
 const win = (
   label: string,
@@ -247,6 +259,7 @@ describe("quota fetch", () => {
     assert.deepEqual(init.headers, {
       Authorization: "Bearer tok",
       "anthropic-beta": "oauth-2025-04-20",
+      "User-Agent": "claude-code/2.1.280",
     });
     assert.ok(init.signal);
   });
@@ -270,6 +283,37 @@ describe("quota fetch", () => {
     await assert.rejects(fetchAnthropicQuotaReport("tok"), /HTTP 401/);
     await assert.rejects(fetchZaiQuotaReport("key"), /HTTP 401/);
   });
+
+  it("carries Retry-After on rate-limited responses", async () => {
+    mock.method(globalThis, "fetch", async () =>
+      new Response("", { status: 429, headers: { "retry-after": "284" } }),
+    );
+    await assert.rejects(fetchAnthropicQuotaReport("tok"), (err: unknown) => {
+      assert.ok(err instanceof QuotaFetchError);
+      assert.equal(err.retryAfterMs, 284_000);
+      assert.match(err.message, /HTTP 429 \(retry after 284s\)/);
+      return true;
+    });
+  });
+});
+
+describe("Retry-After", () => {
+  it("parses delta seconds and HTTP dates", () => {
+    const now = Date.parse("2026-10-20T12:00:00Z");
+    assert.equal(parseRetryAfter("30", now), 30_000);
+    assert.equal(parseRetryAfter("0", now), 0);
+    assert.equal(parseRetryAfter("Tue, 20 Oct 2026 12:01:00 GMT", now), 60_000);
+    assert.equal(parseRetryAfter("Tue, 20 Oct 2026 11:00:00 GMT", now), 0);
+    assert.equal(parseRetryAfter(null, now), null);
+    assert.equal(parseRetryAfter("soon", now), null);
+  });
+
+  it("waits the longer of the fallback and Retry-After", () => {
+    assert.equal(quotaRetryDelay(new QuotaFetchError("x", 284_000), 60_000), 284_000);
+    assert.equal(quotaRetryDelay(new QuotaFetchError("x", 0), 60_000), 60_000);
+    assert.equal(quotaRetryDelay(new QuotaFetchError("x"), 60_000), 60_000);
+    assert.equal(quotaRetryDelay(new Error("x"), 60_000), 60_000);
+  });
 });
 
 describe("fetchQuotaReport", () => {
@@ -285,12 +329,16 @@ describe("fetchQuotaReport", () => {
   it("fetches with the key pi resolves for the adapter's provider", async () => {
     const calls: string[] = [];
     const asked: string[] = [];
-    const r = await fetchQuotaReport(fake(calls), {
-      getApiKeyForProvider: async (provider) => {
-        asked.push(provider);
-        return "secret";
+    const r = await fetchQuotaReport(
+      fake(calls),
+      {
+        getApiKeyForProvider: async (provider) => {
+          asked.push(provider);
+          return "secret";
+        },
       },
-    });
+      tempStore(),
+    );
     assert.equal(r.windows[0].percent, 1);
     assert.deepEqual(asked, ["fake"]);
     assert.deepEqual(calls, ["secret"]);
@@ -299,10 +347,49 @@ describe("fetchQuotaReport", () => {
   it("rejects without a key and never calls the endpoint", async () => {
     const calls: string[] = [];
     await assert.rejects(
-      fetchQuotaReport(fake(calls), { getApiKeyForProvider: async () => undefined }),
+      fetchQuotaReport(
+        fake(calls),
+        { getApiKeyForProvider: async () => undefined },
+        tempStore(),
+      ),
       /no API key for fake/,
     );
     assert.deepEqual(calls, []);
+  });
+
+  it("backs off across callers until Retry-After passes", async () => {
+    const store = tempStore();
+    const clock = { t: 1_000_000 };
+    const keys = { getApiKeyForProvider: async () => "secret" };
+    let calls = 0;
+    let limited = true;
+    const adapter = {
+      provider: "fake",
+      fetchReport: async () => {
+        calls++;
+        if (limited) throw new QuotaFetchError("HTTP 429", 300_000);
+        return report(win("5h", 1, null));
+      },
+      isQuotaError: () => false,
+    };
+    const fetchNow = () => fetchQuotaReport(adapter, keys, store, () => clock.t);
+
+    await assert.rejects(fetchNow(), /HTTP 429/);
+    assert.equal(calls, 1);
+
+    limited = false;
+    clock.t += 299_000;
+    await assert.rejects(fetchNow(), (err: unknown) => {
+      assert.ok(err instanceof QuotaFetchError);
+      assert.equal(err.retryAfterMs, 1_000);
+      assert.match(err.message, /rate limited \(retry after 1s\)/);
+      return true;
+    });
+    assert.equal(calls, 1);
+
+    clock.t += 1_000;
+    assert.equal((await fetchNow()).windows[0].percent, 1);
+    assert.equal(calls, 2);
   });
 });
 

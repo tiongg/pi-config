@@ -51,6 +51,7 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { getQuotaAdapter } from "./lib/quota/quota-registry.ts";
+import { quotaRetryDelay } from "./lib/quota/quota.errors.ts";
 import { fetchQuotaReport } from "./lib/quota/quota.service.ts";
 import type { QuotaAdapter, QuotaReport } from "./lib/quota/quota.types.ts";
 import {
@@ -354,7 +355,8 @@ function fireQueued(pi: ExtensionAPI, ctx: ExtensionContext): void {
 
 /**
  * Sleep until the window reopens, then fire. The sleep is recomputed every
- * pass because the reset can shift; failed fetches retry after 60s (the
+ * pass because the reset can shift; failed fetches retry after 60s or the
+ * endpoint's Retry-After, whichever is longer (the
  * retry refetches at once - it must not stack the scheduled delay on top
  * of the retry sleep), notify once per streak, and never drop the queue.
  * A minute past the reported reset the endpoint's "still exhausted" is no
@@ -382,17 +384,18 @@ async function waitForReset(
         failureNotified = false;
       } catch (err) {
         if (!active()) return;
+        const retryMs = quotaRetryDelay(err, FETCH_RETRY_MS);
         if (!failureNotified) {
           failureNotified = true;
           const message = err instanceof Error ? err.message : String(err);
           console.log(`[continue] quota fetch failed: ${message}`);
           events.log(`quota check failed: ${message}`);
           ctx.ui.notify(
-            `Quota check failed (${message}) - retrying in 60s, prompt stays queued`,
+            `Quota check failed (${message}) - retrying in ${Math.ceil(retryMs / 1000)}s, prompt stays queued`,
             "warning",
           );
         }
-        await sleep(FETCH_RETRY_MS);
+        await sleep(retryMs);
         if (!active()) return;
         refetchNow = true;
         continue;

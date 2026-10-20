@@ -12,6 +12,7 @@ import {
   QUOTA_POLL_MAX_MS,
   QUOTA_POLL_MIN_MS,
 } from "../extensions/lib/quota-monitor.ts";
+import { QuotaFetchError } from "../extensions/lib/quota/quota.errors.ts";
 import type {
   QuotaAdapter,
   QuotaReport,
@@ -356,6 +357,28 @@ describe("createQuotaMonitor", () => {
     await h.flush();
     assert.equal(reports.length, 1);
     assert.equal(errors.length, 2);
+  });
+
+  it("waits out Retry-After before retrying", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = setup(
+      [new QuotaFetchError("HTTP 429", 300_000), report(0, null)],
+      t.mock.timers,
+    );
+    const errors: string[] = [];
+    h.monitor.on("error", (err) => errors.push(err.message));
+
+    h.tick(0);
+    await h.flush();
+    assert.deepEqual(errors, ["HTTP 429"]);
+    h.tick(299_000);
+    await h.flush();
+    assert.equal(h.calls(), 1);
+
+    h.tick(1_000);
+    await h.flush();
+    assert.equal(h.calls(), 2);
+    assert.equal(errors.length, 1);
   });
 
   it("refresh() re-checks immediately without waiting for the timer", async (t) => {

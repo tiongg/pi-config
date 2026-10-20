@@ -6,6 +6,7 @@
  * informational).
  */
 
+import { quotaHttpError } from "./quota.errors.ts";
 import type { QuotaAdapter, QuotaReport, QuotaWindow } from "./quota.types.ts";
 
 const ZAI_QUOTA_URL = "https://api.z.ai/api/monitor/usage/quota/limit";
@@ -15,7 +16,7 @@ export async function fetchZaiQuotaReport(apiKey: string): Promise<QuotaReport> 
     headers: { Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) throw new Error(`quota endpoint returned HTTP ${res.status}`);
+  if (!res.ok) throw quotaHttpError(res, "quota endpoint");
   return parseZaiQuotaBody(await res.json());
 }
 

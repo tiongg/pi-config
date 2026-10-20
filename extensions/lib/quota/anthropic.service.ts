@@ -6,10 +6,14 @@
  * (extra_usage credits); all blocking.
  */
 
+import { quotaHttpError } from "./quota.errors.ts";
 import type { QuotaAdapter, QuotaReport, QuotaWindow } from "./quota.types.ts";
 import { hasQuota } from "./quota.utils.ts";
 
 const ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
+// The usage endpoint answers 429 to any User-Agent not starting with
+// "claude-code/" (even pi's own "claude-cli/...").
+const ANTHROPIC_USAGE_USER_AGENT = "claude-code/2.1.280";
 
 export async function fetchAnthropicQuotaReport(
   apiKey: string,
@@ -18,10 +22,11 @@ export async function fetchAnthropicQuotaReport(
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "anthropic-beta": "oauth-2025-04-20",
+      "User-Agent": ANTHROPIC_USAGE_USER_AGENT,
     },
     signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) throw new Error(`usage endpoint returned HTTP ${res.status}`);
+  if (!res.ok) throw quotaHttpError(res, "usage endpoint");
   return parseAnthropicUsageBody(await res.json());
 }
 

@@ -31,7 +31,8 @@
 
 import { EventEmitter } from "node:events";
 import { getQuotaAdapter } from "./quota/quota-registry.ts";
-import type { QuotaKeySource } from "./quota/quota.service.ts";
+import { quotaRetryDelay } from "./quota/quota.errors.ts";
+import { fetchQuotaReport, type QuotaKeySource } from "./quota/quota.service.ts";
 import type { QuotaAdapter, QuotaReport, QuotaWindow } from "./quota/quota.types.ts";
 import { hasQuota, wakeTime } from "./quota/quota.utils.ts";
 import { state, type StateStore } from "./state.ts";
@@ -42,7 +43,8 @@ export const QUOTA_POLL_MIN_MS = 15_000;
 export const QUOTA_POLL_MAX_MS = 5 * 60_000;
 /** Cadence cap while a blocking window reads exhausted. */
 export const QUOTA_EXHAUSTED_POLL_MS = 60_000;
-/** Delay before retrying after a failed fetch. */
+/** Delay before retrying after a failed fetch (longer when the endpoint
+ * sends Retry-After). */
 export const QUOTA_RETRY_MS = 60_000;
 /** Buffer past a reported reset before the endpoint is expected to roll. */
 const RESET_BUFFER_MS = 30_000;
@@ -241,11 +243,8 @@ export function createQuotaMonitor(
     }
   };
 
-  const fetchActive = async (active: QuotaAdapter): Promise<QuotaReport> => {
-    const key = await getApiKey();
-    if (!key) throw new Error(`no API key for ${active.provider}`);
-    return active.fetchReport(key);
-  };
+  const fetchActive = (active: QuotaAdapter): Promise<QuotaReport> =>
+    fetchQuotaReport(active, { getApiKeyForProvider: getApiKey }, store, now);
 
   const check = async (): Promise<void> => {
     const active = adapter;
@@ -259,7 +258,7 @@ export function createQuotaMonitor(
       if (started !== generation) return;
       inFlight = false;
       emit("error", err instanceof Error ? err : new Error(String(err)));
-      if (listeners() > 0) schedule(QUOTA_RETRY_MS);
+      if (listeners() > 0) schedule(quotaRetryDelay(err, QUOTA_RETRY_MS));
       return;
     }
     if (started !== generation) return;
