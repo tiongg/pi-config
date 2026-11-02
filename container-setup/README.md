@@ -82,7 +82,7 @@ cp container-setup/pid container-setup/pibuild ~/bin/   # or anywhere on PATH
 ```
 
 First run in a project — **no login needed**: the wrapper forwards your
-host `~/.pi/agent/auth.json` into the container read-only, so the zai and
+host `~/.pi/agent/auth.json` into the container read-write, so the zai and
 anthropic credentials you already have on the host are reused automatically.
 
 ```bash
@@ -204,15 +204,23 @@ same layering trick as the auth forward: `mcp.json`, `SYSTEM.md`,
 ## Credential forwarding
 
 `pid` bind-mounts the host's `~/.pi/agent/auth.json` into the container at
-`/root/.pi/agent/auth.json` **read-only**, layered on top of the named
+`/root/.pi/agent/auth.json` **read-write**, layered on top of the named
 volume. The container therefore shares the host's logins (whichever
 providers are logged in, e.g. zai and the anthropic subscription) and never
 needs `/login` — not even once.
 
 - Besides the config sync above, container-local state stays in the volume:
   sessions, settings, and the models store never cross the boundary.
-- Read-only means the container cannot corrupt or overwrite the host
-  credential (`/logout` inside the container will fail; do it on the host).
+- Read-write is required: anthropic OAuth rotates the refresh token on
+  every refresh. A read-only container would refresh, fail to persist the
+  new token, and leave the host holding a revoked one ("OAuth refresh
+  failed", i.e. logged out). With a shared file, whoever refreshes writes
+  the new token for everyone, and `/login`/`/logout` in the container
+  apply to the host too.
+- pi writes auth.json in place, so the single-file mount sees host updates.
+  Its `auth.json.lock` lives next to the file, which differs between host
+  and container, so a refresh by both within the same second can still
+  race. Rare in practice; `/login` again if it happens.
 - The key inside is visible to root inside the container — the same trust
   level pi already needs to call the model at all.
 - Disable with `PID_FORWARD_AUTH=0`, or point at another agent dir with
@@ -265,7 +273,7 @@ running on the host are reachable from inside the container at
   container network or route egress through a proxy allowlist
   (api.anthropic.com, api.z.ai, github.com, your registry).
 - The named volume holds container-local pi state; with credential
-  forwarding enabled, the shared host `auth.json` (read-only) provides the
+  forwarding enabled, the shared host `auth.json` (read-write) provides the
   provider credentials (zai API key, anthropic OAuth tokens). Anything
   running inside the container as root could read it
   — the same trust level as any tool using the agent. The config sync

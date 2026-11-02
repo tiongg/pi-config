@@ -31,3 +31,7 @@ tmp/
 install/
 .playwright-mcp/
 models-store.json
+
+# Extentions state
+pi-subagents/
+state.json

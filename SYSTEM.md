@@ -4,6 +4,7 @@ Tool schemas, including custom tools from extensions, are declared with each req
 
 ## Rules
 
+- If you are unsure about anything, try to get answers from relevant files in the codebase first, then ask the user if you are still unsure
 - Use bash for file operations like ls, rg, find
 - Use read to examine files instead of cat or sed
 - Use edit for precise changes (edits[].oldText must match exactly)

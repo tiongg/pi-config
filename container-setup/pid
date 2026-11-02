@@ -10,8 +10,8 @@
 # Environment overrides:
 #   PID_IMAGE       docker image  (default: pi-sandbox)
 #   PID_VOLUME      named volume  (default: pi-agent-home)
-#   PID_FORWARD_AUTH 1/0: forward the host's ~/.pi/agent/auth.json into the
-#                   container read-only so no /login is ever needed (default: 1)
+#   PID_FORWARD_AUTH 1/0: share the host's ~/.pi/agent/auth.json with the
+#                   container read-write so no /login is ever needed (default: 1)
 #   PID_HOST_AGENT_DIR  host pi agent dir (default: $HOME/.pi/agent)
 #   PID_SYNC        1/0: live-mount agent-dir config (mcp.json, system
 #                   prompts, skills/, extensions/, ...) from the host agent
@@ -93,13 +93,16 @@ ENV_ARGS=()
 [[ -n "$NAME"  ]] && ENV_ARGS+=(-e "GIT_AUTHOR_NAME=$NAME"  -e "GIT_COMMITTER_NAME=$NAME")
 [[ -n "$EMAIL" ]] && ENV_ARGS+=(-e "GIT_AUTHOR_EMAIL=$EMAIL" -e "GIT_COMMITTER_EMAIL=$EMAIL")
 
-# Forward the host's pi credentials (read-only) so the container never needs
-# /login. Set PID_FORWARD_AUTH=0 to disable. (Config sync below covers the
-# non-secret config; sessions/settings stay container-local in the volume.)
+# Share the host's pi credentials so the container never needs /login. Set
+# PID_FORWARD_AUTH=0 to disable. (Config sync below covers the non-secret
+# config; sessions/settings stay container-local in the volume.)
+# Must be read-write: anthropic OAuth rotates the refresh token on every
+# refresh, so a container that cannot persist the new token invalidates the
+# host's copy. pi writes auth.json in place, so a single-file mount works.
 AUTH_MOUNT=()
 HOST_AGENT_DIR="${PID_HOST_AGENT_DIR:-$HOME/.pi/agent}"
 if [[ "${PID_FORWARD_AUTH:-1}" == "1" && -f "$HOST_AGENT_DIR/auth.json" ]]; then
-  AUTH_MOUNT+=(-v "$HOST_AGENT_DIR/auth.json:/root/.pi/agent/auth.json:ro")
+  AUTH_MOUNT+=(-v "$HOST_AGENT_DIR/auth.json:/root/.pi/agent/auth.json")
 fi
 
 # Live-mount agent-dir config (mcp servers, system prompts, skills,
