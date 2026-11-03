@@ -1,16 +1,5 @@
-# pi sandbox image — the deterministic host boundary.
-#
-# What a running container can see of the host:
-#   /workspace       -> bind-mounted project directory (read-write, full control)
-#   /root/.pi/agent  -> named volume `pi-agent-home` (container-local pi home),
-#                       with config files live-mounted on top by the `pid`
-#                       wrapper (mcp.json, skills/, extensions/, system prompts)
-#   /ro/*            -> optional read-only mounts added by the `pid` wrapper
-# Everything else is container-internal and disposable.
-#
-# Build (from the REPO ROOT, not this directory):
+# Build from the REPO ROOT, not this directory (or run `pibuild`):
 #   docker build -t pi-sandbox -f container-setup/Dockerfile.pi .
-# or just run `pibuild`, which uses the right context.
 
 FROM node:24-bookworm-slim
 
@@ -26,7 +15,7 @@ RUN curl -fsSL https://bun.sh/install | bash \
  && ln -s /root/.bun/bin/bun /usr/local/bin/bun \
  && ln -s /root/.bun/bin/bunx /usr/local/bin/bunx
 
-# pi itself (pinned; bump the version and rebuild to upgrade)
+# Pinned; keep in sync with the devDependency in package.json.
 RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.1.0
 
 # Enable the auto-approve extension: it is inert unless this is set, so the
@@ -34,24 +23,19 @@ RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.1.0
 # auto-approving anything there.
 ENV PI_AUTO_APPROVE=1
 
-# Seed the pi agent home. On the FIRST run of a fresh named volume, Docker
-# copies these files into the volume; after that the volume wins — and at
-# runtime `pid` live-mounts the host's copies over them anyway, so day-to-day
-# edits never need a rebuild or re-sync. settings.json is seeded inline (not
-# from the repo root copy) because the host's settings load host-only packages
-# (pi-sandbox, pi-permission-system) that are wrong inside Docker.
+# Only seeds a fresh named volume; afterwards the volume wins and `pid`
+# live-mounts host config over it. settings.json comes from
+# container-settings.json because the host's settings load host-only
+# packages (pi-sandbox, pi-permission-system) that are wrong inside Docker.
 COPY models-store.json          /root/.pi/agent/models-store.json
 COPY mcp.json                   /root/.pi/agent/mcp.json
 COPY extensions/                /root/.pi/agent/extensions/
 COPY container-settings.json    /root/.pi/agent/settings.json
 
-# git: trust the mounted workspace and any read-only reference mounts
 RUN git config --global --add safe.directory /workspace \
  && git config --global --add safe.directory '*' \
  && git config --global init.defaultBranch main
 
-# Pre-warm the agent volume's package tree before the TUI starts (see
-# entrypoint.sh), then exec pi. ENTRYPOINT used to be ["pi"] directly.
 COPY container-setup/entrypoint.sh /usr/local/bin/pi-entrypoint
 RUN chmod +x /usr/local/bin/pi-entrypoint
 

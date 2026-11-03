@@ -1,11 +1,3 @@
-/**
- * z.ai (GLM coding-plan) quota adapter over
- * https://api.z.ai/api/monitor/usage/quota/limit.
- *
- * Windows: "5h" (TOKENS_LIMIT, blocking) and "monthly" (TIME_LIMIT,
- * informational).
- */
-
 import { quotaHttpError } from "./quota.errors.ts";
 import type { QuotaAdapter, QuotaReport, QuotaWindow } from "./quota.types.ts";
 
@@ -20,7 +12,6 @@ export async function fetchZaiQuotaReport(apiKey: string): Promise<QuotaReport> 
   return parseZaiQuotaBody(await res.json());
 }
 
-/** Parse the /usage/quota/limit response body into a QuotaReport. */
 export function parseZaiQuotaBody(body: any): QuotaReport {
   const limits: any[] = body?.data?.limits ?? [];
   const win = limits.find((l) => l?.type === "TOKENS_LIMIT");

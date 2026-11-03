@@ -6,7 +6,6 @@ const adapters = new Map<string, QuotaAdapter>(
   [zaiQuotaAdapter, anthropicQuotaAdapter].map((a) => [a.provider, a]),
 );
 
-/** The quota adapter for a pi provider id, or undefined when unsupported. */
 export function getQuotaAdapter(
   provider: string | undefined,
 ): QuotaAdapter | undefined {

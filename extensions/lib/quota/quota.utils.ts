@@ -1,21 +1,14 @@
 import type { QuotaReport, QuotaWindow } from "./quota.types.ts";
 
-/** Blocking windows at or past their limit. A fresh window (0% with no
- * reset time) is never exhausted: the next request opens a new window. */
 export function exhaustedWindows(report: QuotaReport): QuotaWindow[] {
   return report.windows.filter((w) => w.blocking && w.percent >= 100);
 }
 
-/** True when no blocking window is exhausted. */
 export function hasQuota(report: QuotaReport): boolean {
   return exhaustedWindows(report).length === 0;
 }
 
-/**
- * When quota should be back: the latest reset among the exhausted blocking
- * windows. Null when nothing is exhausted or any exhausted window has an
- * unknown reset time.
- */
+/** When quota is back: the latest reset among exhausted blocking windows; null if any is unknown. */
 export function wakeTime(report: QuotaReport): number | null {
   const exhausted = exhaustedWindows(report);
   if (exhausted.length === 0) return null;

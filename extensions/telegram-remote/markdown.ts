@@ -1,10 +1,3 @@
-/**
- * Markdown-lite rendering for Telegram HTML: fenced code blocks, inline
- * code, bold, headings, and links; everything else passes through escaped.
- * `markdownChunks()` returns tag-balanced pieces, each within `max` chars,
- * so long agent replies survive the Telegram message-length limit.
- */
-
 export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -13,9 +6,8 @@ export function escapeHtml(text: string): string {
 }
 
 /**
- * Split an HTML message into chunks of at most `max` chars, preferring
- * newline boundaries. Hard cuts back off over HTML entities and tags so a
- * chunk never ends with a half-written `&amp;` or `<blockquote`.
+ * Hard cuts back off over HTML entities and tags so a chunk never ends
+ * with a half-written `&amp;` or `<blockquote`.
  */
 export function splitHtml(html: string, max: number): string[] {
   if (html.length <= max) return [html];
@@ -50,7 +42,6 @@ export function splitHtml(html: string, max: number): string[] {
 
 const CODE_PLACEHOLDER = "\x00";
 
-/** Inline markdown (code/bold/headings/links) over raw markdown text. */
 function renderInline(md: string): string {
   const codes: string[] = [];
   let text = escapeHtml(md);
@@ -103,9 +94,8 @@ function renderPre(content: string): string {
 }
 
 /**
- * Render markdown as tag-balanced HTML chunks of at most `max` chars.
- * Oversized code fences split across multiple <pre> blocks instead of
- * producing unbalanced tags Telegram would reject.
+ * Oversized code fences split across multiple <pre> blocks; unbalanced
+ * tags would make Telegram reject the message.
  */
 export function markdownChunks(md: string, max: number): string[] {
   const chunks: string[] = [];

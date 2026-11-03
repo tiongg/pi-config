@@ -208,10 +208,6 @@ describe("quotaExhaustedHint", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Queue lifecycle against the provider (extension wired to a pi stub)
-// ---------------------------------------------------------------------------
-
 type Note = [message: string, level: string];
 
 function continueCtx(provider: string | undefined, sessionId: string) {

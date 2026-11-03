@@ -1,13 +1,6 @@
 import { rm } from "node:fs/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-/**
- * /clear — delete the current session file and start a fresh session.
- *
- * Usage:
- *   /clear        (asks for confirmation; refused in headless mode)
- *   /clear force  (skips confirmation)
- */
 export default function clearExtension(pi: ExtensionAPI) {
   pi.registerCommand("clear", {
     description: "Delete the current session file and start fresh",
@@ -21,8 +14,6 @@ export default function clearExtension(pi: ExtensionAPI) {
     handler: async (args, ctx) => {
       const force = args.trim().toLowerCase() === "force";
 
-      // Capture plain data before switching sessions — the old context is
-      // invalidated after newSession().
       const sessionFile = ctx.sessionManager.getSessionFile();
 
       if (!sessionFile) {
@@ -31,9 +22,7 @@ export default function clearExtension(pi: ExtensionAPI) {
         return;
       }
 
-      // Confirm before deleting - this is irreversible.
       if (!force) {
-        // Without a UI there is no way to confirm; require an explicit force.
         if (!ctx.hasUI) {
           ctx.ui.notify(
             "Headless mode: /clear needs 'force' to delete a session.",

@@ -1,24 +1,9 @@
 /**
- * /schedule — fire a prompt once at a chosen time.
+ * /schedule - fire a prompt once at a chosen time.
  *
- * Usage:
- *   /schedule in 45m <prompt>        (relative: 30s, 2h30m, 1d12h, ...)
- *   /schedule at 14:30 <prompt>      (today, or tomorrow if already passed)
- *   /schedule at 14:30 tomorrow <prompt>
- *   /schedule status                 (list pending prompts)
- *   /schedule cancel <id>|all
- *
- * Each slot owns one setTimeout; firing sends the prompt as a user message
- * (followUp delivery when the agent is mid-turn) and only in the session it
- * was scheduled in. Slots are persisted in the shared extension state
- * keyed by session id, so they survive /reload, /quit, crashes, and
- * session switches in dormant form and re-arm themselves when their
- * session starts again - a slot whose time passed while no instance had
- * the session open fires within seconds of the next open. A widget above
- * the editor lists pending slots with their fire clock, a live countdown,
- * and a preview; it refreshes once a minute and disappears when the last
- * slot is gone. Timers are cleared on session_shutdown while the persisted
- * slots stay dormant on disk.
+ * Slots persist in shared state keyed by session id, so they survive
+ * /reload, /quit, crashes, and session switches, and re-arm when their
+ * session starts again (a slot missed while closed fires right away).
  */
 
 import type {
@@ -33,9 +18,7 @@ import {
 import { createEventLog, state } from "../lib/state.ts";
 
 const WIDGET_KEY = "schedule";
-/** State-store key for the persisted slots (survive reloads/restarts). */
 const SLOTS_KEY = "schedule";
-/** Bounded event log shown by /schedule status. */
 const events = createEventLog("schedule:events");
 const USAGE =
   "usage: /schedule in 45m <prompt> · /schedule at 14:30 <prompt> · /schedule at 14:30 tomorrow <prompt>";
@@ -44,13 +27,10 @@ type Slot = {
   id: number;
   prompt: string;
   fireAt: number;
-  /** Session the slot was scheduled in; it re-arms when that session
-   * starts again after a switch, reload, or restart. */
   sessionId: string;
   timer: ReturnType<typeof setTimeout>;
 }
 
-/** A slot as persisted: the armed Slot minus its live timer. */
 type PersistedSlot = {
   id: number;
   prompt: string;
@@ -61,15 +41,9 @@ type PersistedSlot = {
 const slots = new Map<number, Slot>();
 let nextId = 1;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
-/** Session the extension last saw start; a stale tick must not render. */
+/** Keeps a stale tick from rendering into another session. */
 let activeSessionId: string | null = null;
 
-// ---------------------------------------------------------------------------
-// Widget
-// ---------------------------------------------------------------------------
-
-/** First line of the prompt, hard-truncated to a ~70 char width with a
- * trailing ellipsis. */
 function previewLine(prompt: string): string {
   const line = prompt.split("\n", 1)[0];
   return line.length > 70 ? `${line.slice(0, 69)}…` : line;
@@ -114,11 +88,6 @@ function ensureTick(ctx: ExtensionContext): void {
   }, 60_000);
 }
 
-// ---------------------------------------------------------------------------
-// Slot lifecycle
-// ---------------------------------------------------------------------------
-
-/** The persisted slot list; malformed entries read as absent. */
 function persistedSlots(): PersistedSlot[] {
   const saved = state.getItem<unknown>(SLOTS_KEY);
   if (!Array.isArray(saved)) return [];
@@ -137,7 +106,6 @@ function persistSlots(list: PersistedSlot[]): void {
   state.setItem(SLOTS_KEY, list);
 }
 
-/** Fresh slot id that cannot collide with persisted ones. */
 function nextSlotId(): number {
   const ids = persistedSlots().map((s) => s.id);
   const max = ids.length > 0 ? Math.max(...ids) : 0;
@@ -145,9 +113,6 @@ function nextSlotId(): number {
   return nextId++;
 }
 
-/** Arm a persisted slot: register it in the map and start its timer. A
- * fire time already in the past (a slot missed while no instance had its
- * session open) fires on the next event-loop turn. */
 function armSlot(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
@@ -164,8 +129,7 @@ function armSlot(
   return slot;
 }
 
-/** Remove a slot and its timer; re-renders the widget. Persistence is the
- * caller's business: firing claims first, cancel removes explicitly. */
+/** Leaves persisted state alone; callers own that (fire claims first, cancel removes explicitly). */
 function dropSlot(ctx: ExtensionContext, id: number): boolean {
   const slot = slots.get(id);
   if (!slot) return false;
@@ -220,10 +184,6 @@ function fireSlot(pi: ExtensionAPI, ctx: ExtensionContext, slot: Slot): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Subcommands
-// ---------------------------------------------------------------------------
-
 function showStatus(ctx: ExtensionContext): void {
   if (slots.size === 0) {
     const lines = ["/schedule: nothing scheduled - /schedule in 30m <prompt>"];
@@ -275,11 +235,6 @@ function cancelSlots(ctx: ExtensionContext, target: string): void {
   ctx.ui.notify(`cancelled #${id}`, "info");
 }
 
-/**
- * Re-arm slots persisted by an earlier process (/quit, crash, /reload) or
- * an earlier session in this one, when their session starts again. A slot
- * whose fire time already passed fires on the next event-loop turn.
- */
 function restoreSlots(pi: ExtensionAPI, ctx: ExtensionContext): void {
   const sessionId = ctx.sessionManager.getSessionId();
   const mine = persistedSlots().filter((s) => s.sessionId === sessionId);
@@ -299,10 +254,6 @@ function restoreSlots(pi: ExtensionAPI, ctx: ExtensionContext): void {
   renderWidget(ctx);
   ensureTick(ctx);
 }
-
-// ---------------------------------------------------------------------------
-// Extension
-// ---------------------------------------------------------------------------
 
 export default function scheduleExtension(pi: ExtensionAPI) {
   pi.registerCommand("schedule", {
@@ -356,9 +307,7 @@ export default function scheduleExtension(pi: ExtensionAPI) {
     restoreSlots(pi, ctx);
   });
 
-  // Teardown on quit, /reload, and every session switch. Only the live
-  // machinery dies here; the persisted slots stay dormant on disk and are
-  // re-armed by restoreSlots when their session next starts.
+  // Also fires on every session switch; persisted slots stay on disk for restoreSlots.
   pi.on("session_shutdown", (_event, ctx) => {
     for (const slot of slots.values()) clearTimeout(slot.timer);
     slots.clear();

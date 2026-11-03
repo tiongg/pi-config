@@ -1,8 +1,3 @@
-/**
- * Provider-agnostic quota model shared by the per-provider adapters, the
- * quota monitor, stats-footer and /continue.
- */
-
 export type QuotaWindow = {
   /** Short display label, e.g. "5h", "wk", "monthly", "extra". */
   label: string;
@@ -24,7 +19,6 @@ export type QuotaReport = {
 
 export type QuotaAdapter = {
   provider: string;
-  /** Fetch the account quota with the provider API key pi resolved. */
   fetchReport(apiKey: string): Promise<QuotaReport>;
   /** True when a provider error string is a quota rejection. `report` is
    * the freshest known quota, for providers whose errors are ambiguous. */

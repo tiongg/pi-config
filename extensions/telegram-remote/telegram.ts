@@ -1,10 +1,4 @@
-/**
- * Telegram transport for the telegram-remote extension.
- *
- * Thin grammY wrapper: owns the Bot instance, long polling, forum-topic
- * management, chunk-safe HTML delivery, and inline-keyboard questions.
- * Zero pi imports; the bridge (index.ts) maps sessions onto topics.
- */
+/** grammY transport for telegram-remote. Keep it free of pi imports; index.ts maps sessions onto topics. */
 
 import { Bot, GrammyError, HttpError, InlineKeyboard } from "grammy";
 import { splitHtml } from "./markdown.ts";
@@ -40,11 +34,8 @@ export type AskOptions = {
 /** How an ask ended: a button answer, "timeout", or undefined (never sent / cancelled). */
 export type TelegramAskOutcome = TelegramCallback | "timeout" | undefined;
 
-/** Cancellable inline-keyboard question (first answer wins across sides). */
 export type TelegramAsk = {
-  /** Settles exactly once with the outcome. */
   result: Promise<TelegramAskOutcome>;
-  /** Dismiss the question and strip its buttons (the TUI side answered). */
   cancel: (noteHtml?: string) => void;
 };
 
@@ -53,7 +44,6 @@ export type SendOptions = {
   replyToMessageId?: number;
 };
 
-/** Retry profile override; defaults are tuned for transient network loss. */
 export type RetryOptions = {
   /** Attempts beyond the first for API-level (GrammyError) failures. */
   apiRetries?: number;
@@ -68,13 +58,11 @@ export type RetryOptions = {
 export type TransportOptions = {
   botToken: string;
   chatId: number | string;
-  /** Delivery and poll failures land here for a TUI notify; never throws. */
+  /** sendToTopic/askInTopic and background polling report failures here instead of throwing. */
   onError?: (error: Error) => void;
-  /** Retry timings; tests shrink the delays. */
   retry?: RetryOptions;
 };
 
-/** Another process is long-polling getUpdates for this bot token. */
 export class PollConflictError extends Error {
   constructor(cause: unknown) {
     const detail = cause instanceof Error ? cause.message : String(cause);
@@ -279,11 +267,6 @@ export class TelegramTransport {
     }
   }
 
-  /**
-   * Sends an inline-keyboard question and returns a cancellable handle.
-   * The result settles with the tapped callback, "timeout", or undefined
-   * when the message could not be sent or the ask was cancelled.
-   */
   askInTopic(
     topicId: number,
     html: string,
@@ -424,11 +407,6 @@ export class TelegramTransport {
       .catch(() => {});
   }
 
-  /**
-   * Retries network-level failures (HttpError: DNS, connection resets,
-   * timeouts) far harder than API errors: Telegram was never reached, so
-   * a retry cannot trip over a server-side rejection.
-   */
   private async withRetry<T>(fn: () => Promise<T>): Promise<T> {
     let lastError: unknown;
     let failed = 0;

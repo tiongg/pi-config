@@ -145,7 +145,7 @@ describe("askUser", () => {
 
   it("shares the provider across module copies (pi loads extensions uncached)", async () => {
     // A query string forces a separate module instance, mimicking jiti with
-    // moduleCache: false - the very thing that broke the relay originally.
+    // moduleCache: false.
     const copy = await import(
       `../extensions/lib/remote-ask.ts?copy=${Math.random()}`
     );

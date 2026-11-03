@@ -34,7 +34,6 @@ describe("createStateStore", () => {
     const onDisk = JSON.parse(readFileSync(file, "utf-8"));
     assert.deepEqual(onDisk, { count: 7 });
 
-    // A second store built from the same path reads the same data back.
     const reopened = createStateStore(file);
     assert.equal(reopened.getItem<number>("count"), 7);
   });

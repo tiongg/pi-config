@@ -1,48 +1,11 @@
 /**
- * /continue - queue a prompt across a quota window reset of the active
- * provider (any provider with a quota adapter in lib/quota).
+ * /continue - queue a prompt to send when the active provider's quota window resets.
  *
- * Usage:
- *   /continue            (queues the default "continue where you left off" prompt)
- *   /continue <text>     (queues that text instead)
- *   /continue status     (shows the queued prompt and target reset time)
- *   /continue cancel     (drops the queued prompt and the widget)
+ * Usage: /continue [text] | /continue status | /continue cancel
  *
- * When a blocking quota window (e.g. 5h, weekly) is exhausted, the prompt
- * is queued and a widget above the editor shows the target reset clock (the
- * latest reset among the exhausted windows), a live countdown, and a
- * two-line preview of the prompt. Two watchers run while a prompt is
- * queued: the shared quota monitor (lib/quota-monitor.ts) polls the quota
- * and a reset event sends the prompt the moment the endpoint rolls the
- * window over - typically within 15s of the reset - and a wait loop sleeps
- * until the reset time plus a 30s buffer as a backstop for a lagging
- * monitor; if a window is still exhausted (the reset can shift), the new
- * reset time is read and the loop continues. An exhausted window without a
- * known reset time is re-checked every 60s. The usage monitor can lag the
- * enforcement reset by a couple of minutes, so once the reported reset has
- * passed checks tighten to 15s and a minute past it the prompt is sent
- * anyway; if that turn bounces on a quota error it is re-queued
- * automatically for up to 10 minutes after firing. Failed quota checks
- * retry every 60s without losing the queue and notify only once per
- * failure streak. When no blocking window is exhausted, the prompt is sent
- * immediately instead of queueing. A quota endpoint
- * that is unreachable (e.g. a 502) no longer dead-ends the command: it
- * falls back to the monitor's cached window - persisted on disk and
- * shared across pi sessions, or an unknown-reset queue when nothing is
- * cached - and the wait loop's retries sort out the rest.
- *
- * Firing sends the prompt as a user message (followUp delivery when the
- * agent is mid-turn) and only in the session it was queued in. The queue
- * is persisted in the shared extension state keyed by session id, so it
- * survives /reload, /quit, crashes, and session switches in dormant form
- * and re-arms itself when its session starts again (firing within seconds
- * if the window has since reopened). The queue remembers the provider it
- * was queued against: switching to another provider, or restoring it into
- * a session whose model uses another provider, cancels it with a warning.
- * When an assistant message ends with an error the provider's adapter
- * classifies as a quota rejection, a warning hint offers /continue with
- * the reset clock - and a prompt this extension fired recently that
- * bounced on quota is re-queued automatically.
+ * The usage endpoint can lag enforcement, so the prompt also fires a minute past the
+ * reported reset; a quota bounce within 10 minutes of firing re-queues it. The queue
+ * is persisted per session id and re-armed when that session starts again.
  */
 
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -70,13 +33,10 @@ import { createEventLog, state } from "../lib/state.ts";
 const DEFAULT_PROMPT =
   "Your quota window reset; continue where you left off. Respawn any subagents that were previously used if needed";
 const WIDGET_KEY = "continue";
-/** State-store key for the persisted queue (survives reloads/restarts). */
 const QUEUE_KEY = "continue";
-/** Bounded event log shown by /continue status. */
 const events = createEventLog("continue:events");
-/** Buffer past the window reset before re-checking the quota. */
+/** Lets the provider actually reopen the window before we re-check. */
 const RESET_BUFFER_MS = 30_000;
-/** Delay between retries after a failed quota fetch. */
 const FETCH_RETRY_MS = 60_000;
 /** Poll cadence once the reported reset has passed but the endpoint still
  * claims the window is exhausted (the monitor lags enforcement). */
@@ -88,12 +48,6 @@ const OPTIMISTIC_FIRE_MS = 60_000;
 /** How long after firing a bounced prompt is still auto-re-queued. */
 const REQUEUE_WINDOW_MS = 10 * 60_000;
 
-// ---------------------------------------------------------------------------
-// Formatting helpers (plain text; widgets render unstyled lines)
-// ---------------------------------------------------------------------------
-
-/** At most the first two lines of the queued prompt, hard-truncated to a
- * ~80 char width with a trailing ellipsis. */
 function previewLines(prompt: string): string[] {
   return prompt
     .split("\n")
@@ -112,8 +66,6 @@ function widgetLines(prompt: string, resetAt: number | null): string[] {
   ];
 }
 
-/** The message_end warning for a quota rejection: the provider, the
- * exhausted windows, and the wake clock when the report knows them. */
 export function quotaExhaustedHint(
   provider: string,
   report: QuotaReport | null,
@@ -128,18 +80,11 @@ export function quotaExhaustedHint(
   return `${provider} quota exhausted${windows}${clock}. /continue to queue a prompt.`;
 }
 
-// ---------------------------------------------------------------------------
-// Queue state. A single slot; timers are only ever started from the command
-// handler (never in the factory) and always cleared on fire, cancel,
-// replace, and session_shutdown.
-// ---------------------------------------------------------------------------
+// Timers are never started in the extension factory; they are cleared on fire, cancel, replace, and session_shutdown.
 
 type QueuedPrompt = {
   prompt: string;
-  /** Session the prompt was queued in; it re-arms when that session
-   * starts again after a switch, reload, or restart. */
   sessionId: string;
-  /** Provider whose quota the prompt waits on. */
   provider: string;
   /** Distinguishes the active wait loop from replaced ones. */
   generation: number;
@@ -149,7 +94,6 @@ type PersistedQueue = { prompt: string; sessionId: string; provider?: string }
 
 let queued: QueuedPrompt | null = null;
 let queueGeneration = 0;
-/** Last known reset time for the queued prompt; drives the widget. */
 let queuedResetAt: number | null = null;
 let waitTimer: ReturnType<typeof setTimeout> | null = null;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -159,7 +103,6 @@ let sleepResolve: (() => void) | null = null;
 let offQuotaReset: (() => void) | null = null;
 /** Session the extension last saw start; stale events must not hint. */
 let activeSessionId: string | null = null;
-/** Whether the current fetch-failure streak already notified. */
 let failureNotified = false;
 /** The prompt this extension last fired, for quota-bounce re-queueing. */
 let firedPrompt: { prompt: string; sessionId: string; at: number } | null =
@@ -180,7 +123,7 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-/** Stop all timers and wake a frozen wait loop; safe to call repeatedly. */
+/** Also resolves a pending sleep() so the awaiting wait loop can exit. */
 function clearTimers(): void {
   if (waitTimer) {
     clearTimeout(waitTimer);
@@ -197,9 +140,7 @@ function clearTimers(): void {
   }
 }
 
-/** Drop the queued prompt, its timers, its reset watcher, and the widget.
- * The persisted queue is deliberately untouched: shutdown leaves it
- * dormant on disk. */
+/** Leaves the persisted queue untouched: shutdown keeps it dormant on disk. */
 function clearQueue(ctx: ExtensionContext): void {
   queued = null;
   queuedResetAt = null;
@@ -218,33 +159,16 @@ function renderWidget(ctx: ExtensionContext): void {
   });
 }
 
-/**
- * When the wait loop should re-check the quota: 30s past the wake time (the
- * latest reset among the exhausted windows) so the provider has already
- * reopened them. When any exhausted window has no known reset, re-check
- * after the fetch retry delay instead of spinning.
- */
 export function nextWakeTime(report: QuotaReport, now: number): number {
   const wake = wakeTime(report);
   return wake === null ? now + FETCH_RETRY_MS : wake + RESET_BUFFER_MS;
 }
 
-/**
- * How long the wait loop sleeps before the next quota check. The buffer
- * past the reset is baked into nextWakeTime, so far out this is the full
- * remaining distance; once the wake time is close or past, the monitor
- * may just be lagging the enforcement reset, so the cadence floors at the
- * post-reset poll interval instead of idling at the buffer.
- */
+/** Floors at POST_RESET_POLL_MS so a lagging endpoint near or past the reset is polled instead of idling. */
 export function pollDelay(report: QuotaReport, now: number): number {
   return Math.max(POST_RESET_POLL_MS, nextWakeTime(report, now) - now);
 }
 
-/**
- * True when the reported reset lies far enough in the past that the prompt
- * should be sent even though the endpoint still reports the window
- * exhausted: enforcement resets on schedule, the monitor can lag it.
- */
 export function shouldFireOptimistically(
   report: QuotaReport,
   now: number,
@@ -253,16 +177,8 @@ export function shouldFireOptimistically(
   return wake !== null && now >= wake + OPTIMISTIC_FIRE_MS;
 }
 
-// ---------------------------------------------------------------------------
-// Quota-reset watcher (shared monitor)
-// ---------------------------------------------------------------------------
-
 export type ResetAction = "fire" | "hold" | "ignore"
 
-/** What a quota-monitor reset event means for a queued slot: send it when
- * the session is live and no blocking window is exhausted; keep waiting
- * (with a refreshed clock) when one still is; ignore the event when the
- * queue belongs to a dormant session or another provider's quota. */
 export function resetAction(
   slot: { sessionId: string; provider: string },
   report: QuotaReport,
@@ -273,10 +189,7 @@ export function resetAction(
   return hasQuota(report) ? "fire" : "hold";
 }
 
-/** Subscribe to the shared monitor's reset events for the lifetime of the
- * queued slot. This is the fast path: the monitor polls every 15s through
- * a reset, so the prompt usually fires within seconds of the window
- * rolling over - before the wait loop's reset+30s wake. */
+/** Fast path: the monitor polls every 15s through a reset, so this usually fires before the wait loop's reset+30s wake. */
 function armQuotaResetWatcher(pi: ExtensionAPI, ctx: ExtensionContext): void {
   if (offQuotaReset) return;
   offQuotaReset = quotaMonitor.on("reset", (report) => {
@@ -299,16 +212,7 @@ function armQuotaResetWatcher(pi: ExtensionAPI, ctx: ExtensionContext): void {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Firing
-// ---------------------------------------------------------------------------
-
-/** Send the queued prompt in the session it was queued in, then drop the
- * queue, timers, and widget. Firing claims the persisted queue first so
- * two instances sharing a session cannot both send; sendUserMessage
- * returns void, so a failed send (compaction in progress, expired auth,
- * ...) is surfaced by the host as a runtime extension error, and a quota
- * bounce is re-queued by the message_end handler. */
+/** Claims the persisted queue before sending so two instances sharing a session cannot both send. sendUserMessage returns void: send failures surface as host extension errors; quota bounces are re-queued by message_end. */
 function fireQueued(pi: ExtensionAPI, ctx: ExtensionContext): void {
   const slot = queued;
   if (!slot) return;
@@ -349,19 +253,7 @@ function fireQueued(pi: ExtensionAPI, ctx: ExtensionContext): void {
   clearQueue(ctx);
 }
 
-// ---------------------------------------------------------------------------
-// Wait loop
-// ---------------------------------------------------------------------------
-
-/**
- * Sleep until the window reopens, then fire. The sleep is recomputed every
- * pass because the reset can shift; failed fetches retry after 60s or the
- * endpoint's Retry-After, whichever is longer (the
- * retry refetches at once - it must not stack the scheduled delay on top
- * of the retry sleep), notify once per streak, and never drop the queue.
- * A minute past the reported reset the endpoint's "still exhausted" is no
- * longer trusted and the prompt goes out regardless.
- */
+/** The sleep is recomputed every pass because the reset can shift. After a failed fetch, the retry sleep replaces the scheduled delay (refetchNow) instead of stacking on it. */
 async function waitForReset(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
@@ -405,8 +297,6 @@ async function waitForReset(
         fireQueued(pi, ctx);
         return;
       }
-      // Still exhausted: keep the (possibly shifted) reset for the widget
-      // and sleep towards the new wake time on the next pass.
       queuedResetAt = wakeTime(report);
       if (shouldFireOptimistically(report, Date.now())) {
         events.log("monitor still exhausted past reset - sending anyway");
@@ -425,10 +315,6 @@ async function waitForReset(
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// Subcommands
-// ---------------------------------------------------------------------------
 
 function showStatus(ctx: ExtensionContext): void {
   if (!queued) {
@@ -464,8 +350,6 @@ function cancelQueued(ctx: ExtensionContext): void {
   ctx.ui.notify("Queued /continue prompt cancelled", "info");
 }
 
-/** Drop a queued or persisted prompt whose provider is no longer the
- * active one: its quota says nothing about the provider now in use. */
 function cancelForProviderSwitch(ctx: ExtensionContext): void {
   state.removeItem(QUEUE_KEY);
   events.log("provider switched - cancelled");
@@ -473,9 +357,6 @@ function cancelForProviderSwitch(ctx: ExtensionContext): void {
   ctx.ui.notify("provider switched - queued /continue cancelled", "warning");
 }
 
-/** Install a prompt as the queued slot (replacing any previous one) and
- * start its wait loop. Shared by the command, the quota-bounce re-queue
- * path, and session-start restores. */
 function enqueue(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
@@ -518,8 +399,6 @@ export function syntheticReport(provider: string, now: number): QuotaReport {
   };
 }
 
-/** Age of a cached report for notify lines: "under a minute", "12m",
- * "2h05m". */
 export function formatAge(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return "under a minute";
@@ -529,12 +408,7 @@ export function formatAge(ms: number): string {
 
 export type QuotaFallback = { report: QuotaReport; note: string }
 
-/** What /continue falls back to when the quota endpoint is unreachable
- * (e.g. a 502): the shared monitor's cached report for the same provider -
- * keeping its reset clock for the widget and the wait loop - or, with
- * nothing usable cached, a synthetic exhausted window the wait loop
- * retries against every 60s. Either way the queue is never lost to a
- * flaky endpoint. */
+/** Keeps the queue alive through a flaky endpoint (e.g. a 502): the cached report for the same provider, else a synthetic exhausted window. */
 export function quotaFallback(
   provider: string,
   reason: string,
@@ -553,13 +427,7 @@ export function quotaFallback(
   };
 }
 
-/**
- * Re-arm a queue persisted by an earlier process (/quit, crash, /reload)
- * or an earlier session in this one, when its session starts again. The
- * synthetic report makes the wait loop refetch at once: if the window has
- * reopened the prompt fires within seconds, otherwise the loop picks up
- * the live reset time. A queue for another provider than the session's
- * model (or one persisted before queues recorded a provider) is cancelled. */
+/** The synthetic report makes the wait loop refetch after one post-reset poll. Queues persisted before the provider was recorded fail the provider check and are cancelled. */
 function restoreQueue(pi: ExtensionAPI, ctx: ExtensionContext): void {
   if (queued) return;
   const sessionId = ctx.sessionManager.getSessionId();
@@ -587,10 +455,6 @@ function restoreQueue(pi: ExtensionAPI, ctx: ExtensionContext): void {
     syntheticReport(adapter.provider, Date.now()),
   );
 }
-
-// ---------------------------------------------------------------------------
-// Extension
-// ---------------------------------------------------------------------------
 
 export default function continueExtension(pi: ExtensionAPI) {
   pi.registerCommand("continue", {
@@ -622,11 +486,6 @@ export default function continueExtension(pi: ExtensionAPI) {
       const prompt = text || DEFAULT_PROMPT;
       const sessionId = ctx.sessionManager.getSessionId();
 
-      // Fetch once up front: with headroom left the prompt goes out
-      // immediately. An unreachable endpoint (e.g. a 502) falls back to
-      // the monitor's cached report - or a synthetic exhausted window
-      // when nothing is cached - instead of dead-ending the command; the
-      // wait loop keeps retrying without dropping the queue.
       let report: QuotaReport;
       try {
         report = await fetchQuotaReport(adapter, ctx.modelRegistry);
@@ -643,8 +502,7 @@ export default function continueExtension(pi: ExtensionAPI) {
       }
 
       if (hasQuota(report)) {
-        // Queue a slot so Firing's session guard and claim check apply
-        // (clearing any previous queue's timers), then fire at once.
+        // Queue a slot so fireQueued's session guard and claim check apply.
         clearQueue(ctx);
         queued = {
           prompt,
@@ -662,7 +520,6 @@ export default function continueExtension(pi: ExtensionAPI) {
         return;
       }
 
-      // Exhausted: queue (replacing any previous prompt) and wait.
       enqueue(pi, ctx, prompt, adapter, report);
     },
   });
@@ -673,16 +530,13 @@ export default function continueExtension(pi: ExtensionAPI) {
     restoreQueue(pi, ctx);
   });
 
-  // A queue waits on one provider's quota; switching away cancels it.
   pi.on("model_select", (event, ctx) => {
     const provider = event.model.provider;
     trackQuotaProvider(provider, ctx.modelRegistry);
     if (queued && queued.provider !== provider) cancelForProviderSwitch(ctx);
   });
 
-  // Offer /continue when a turn dies on a quota rejection. Cheap and
-  // failure-safe: never blocks the turn, never a dialog. A prompt this
-  // extension fired recently that bounced on quota is re-queued instead of
+  // A recently fired prompt that bounced on quota is re-queued instead of
   // only hinted (the optimistic fire relies on this to self-heal).
   pi.on("message_end", async (event, ctx) => {
     try {
@@ -713,10 +567,7 @@ export default function continueExtension(pi: ExtensionAPI) {
       try {
         report = await fetchQuotaReport(adapter, ctx.modelRegistry);
       } catch {
-        // Endpoint unreachable (e.g. a 502): the shared cached report
-        // (this process or any other session's, persisted on disk) still
-        // knows the reset clock, and a bounced fired prompt can be
-        // re-queued against it.
+        // The cached report is shared across sessions via disk and still knows the reset clock.
         const cached = quotaMonitor.getCachedReport();
         report = cached?.report.provider === adapter.provider ? cached.report : null;
       }

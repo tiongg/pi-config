@@ -1,5 +1,3 @@
-/** A failed quota fetch; `retryAfterMs` is the endpoint's Retry-After, or
- * null when it sent none. */
 export class QuotaFetchError extends Error {
   readonly retryAfterMs: number | null;
 
@@ -23,7 +21,6 @@ export function parseRetryAfter(
   return Number.isFinite(at) ? Math.max(0, at - now) : null;
 }
 
-/** The error for a non-OK quota endpoint response. */
 export function quotaHttpError(res: Response, endpoint: string): QuotaFetchError {
   const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
   const hint = retryAfterMs ? ` (retry after ${Math.ceil(retryAfterMs / 1000)}s)` : "";
@@ -33,8 +30,6 @@ export function quotaHttpError(res: Response, endpoint: string): QuotaFetchError
   );
 }
 
-/** How long to wait before retrying after `err`: the endpoint's
- * Retry-After when it asks for longer than `fallbackMs`. */
 export function quotaRetryDelay(err: unknown, fallbackMs: number): number {
   const retryAfterMs = err instanceof QuotaFetchError ? err.retryAfterMs : null;
   return Math.max(fallbackMs, retryAfterMs ?? 0);

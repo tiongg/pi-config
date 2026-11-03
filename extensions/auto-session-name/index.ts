@@ -1,26 +1,7 @@
 /**
- * pi auto-session-name extension
- *
- * Names fresh sessions from their first prompt using the active provider's
- * fast-tier model (see lib/model-tiers.ts), so the /resume picker shows a
- * real title instead of the first-message preview.
- *
- * Behavior:
- *   - Triggers on the first user prompt of a session that has no prior
- *     user messages on the active branch and no existing name. Brand-new
- *     and /new sessions qualify; resumed sessions, forks, and sessions
- *     started with --name are left alone.
- *   - Fire-and-forget: the naming call runs alongside the real response
- *     and never delays it. A session that exits before the call resolves
- *     simply stays unnamed.
- *   - A manual /name always wins: the name is checked before firing and
- *     again before setting, and auto-naming never overwrites one.
- *   - Any failure (model missing, API error, 10s timeout, empty/garbage
- *     output) is silent with no retry; the picker falls back to its
- *     default first-message preview.
- *
- * Runs in every mode (TUI, RPC, JSON, print). Only TUI gets a toast when
- * a name lands.
+ * Names a fresh session from its first prompt with the fast-tier model so the
+ * /resume picker shows a real title. Fire-and-forget, never overwrites a
+ * manual /name, and fails silently.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { resolveModel } from "../lib/model-tiers.ts";
@@ -41,10 +22,8 @@ Rules:
 - Describe the task, not the prompt's format (e.g. "Fix auth token refresh")
 - Reply with the title only`;
 
-/** True while a naming call is in flight for this session. */
 let inFlight = false;
 
-/** Normalize model output into a picker-friendly title, or undefined if unusable. */
 export function sanitizeName(raw: string): string | undefined {
   let name = raw.trim();
   // Models love wrapping answers in quotes or markdown despite instructions.
@@ -60,7 +39,6 @@ export function sanitizeName(raw: string): string | undefined {
   return name.length >= 2 ? name : undefined;
 }
 
-/** Ask the naming model for a title. Returns undefined on any failure. */
 export async function generateName(
   ctx: any,
   prompt: string,
@@ -108,7 +86,7 @@ export async function generateName(
 
     return sanitizeName(text);
   } catch {
-    return; // silent give-up: session stays unnamed
+    return;
   } finally {
     clearTimeout(timer);
   }

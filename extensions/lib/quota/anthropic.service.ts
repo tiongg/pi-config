@@ -1,11 +1,3 @@
-/**
- * Anthropic (OAuth subscription) quota adapter over
- * https://api.anthropic.com/api/oauth/usage.
- *
- * Windows: "5h" (five_hour), "wk" (seven_day) and, when enabled, "extra"
- * (extra_usage credits); all blocking.
- */
-
 import { quotaHttpError } from "./quota.errors.ts";
 import type { QuotaAdapter, QuotaReport, QuotaWindow } from "./quota.types.ts";
 import { hasQuota } from "./quota.utils.ts";
@@ -45,7 +37,6 @@ function parseUsageWindow(label: string, raw: any): QuotaWindow {
   };
 }
 
-/** Parse the /api/oauth/usage response body into a QuotaReport. */
 export function parseAnthropicUsageBody(body: any): QuotaReport {
   const fiveHour = body?.five_hour;
   const sevenDay = body?.seven_day;

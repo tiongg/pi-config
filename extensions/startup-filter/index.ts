@@ -1,24 +1,9 @@
 /**
- * pi startup-filter extension
- *
- * Hides two pieces of the interactive startup UI that pi has no settings
- * for:
- *   - the built-in header is reduced to its logo block (logo art +
- *     version): no keybinding hints, no "Press ctrl+o to show full startup
- *     help.", no "Pi can explain its own features ..." onboarding line
- *   - the "[Skill conflicts]" diagnostics block under the header (the
- *     conflicting skill lives in a separate project, so the warning is
- *     noise here)
- *
- * On session_start (tui mode only) the extension borrows the TUI root
- * through a throwaway setWidget probe, locates the built-in header and the
- * loaded-resources container, and wraps their render() with line filters
- * from lib/startup-filter.ts. The components stay mounted, so expansion,
- * theme changes, and mouse input keep working; only their output changes.
- * pi flushes its first full render after extensions bind, so the filtered
- * output is normally what hits the terminal; a slower start can at worst
- * flash the unfiltered header until the patch lands. Every failure is
- * swallowed - a cosmetic filter must never break startup.
+ * Reduces pi's startup header to its logo block and hides the
+ * "[Skill conflicts]" block (the conflicting skill lives in a separate
+ * project, so the warning is noise). Components stay mounted and only their
+ * render() output is filtered. pi flushes its first render after extensions
+ * bind, so a slow start can at worst flash the unfiltered header.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {

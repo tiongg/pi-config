@@ -1,60 +1,9 @@
 /**
- * Stats footer - custom replacement for pi's built-in footer stats line.
- *
- * Footer layout:
- *   line 1: last cwd segment (git branch) • session name   [████░░] 22% 18:15 (4h03m)
- *   line 2: In {input} Out {output} | ▲ {step} | {context}/{window}    {model}
+ * Stats footer - replaces pi's built-in footer.
+ *   line 1: cwd segment (git branch) • session name, quota right-aligned
+ *   line 2: In/Out tokens | ▲/▼ context growth of the last LLM call | context/window, model right-aligned
  *   line 3: extension statuses
- *
- * Below 60 columns: cwd line, quota bar, stats; the model name and the
- * secondary quota segments hide.
- *
- * - In / Out : cumulative session input / output tokens, aggregated exactly
- *              like the built-in footer (assistant, toolResult, usage,
- *              compaction, and branch-summary entries all count).
- * - ▲ / ▼    : context growth of the previous step - totalTokens (prompt +
- *              response) of the most recent completed LLM call minus the call
- *              before it. Compaction shrinks the context, so the first call
- *              after a compaction reports a shrinking ▼ (shown in green).
- * - context  : raw estimated context tokens over the model's context window
- *              (e.g. "64k / 1000k") instead of a percentage; "?" while
- *              unknown (right after compaction, before the next response).
- *              Still color-coded: yellow above 70%, red above 90%, otherwise
- *              near-white. Each group has its own hue: I/O teal, per-turn
- *              step near-white, separators dim.
- * - Removed  : cache read/write counters, cache-hit rate, and cost.
- *
- * Values update per LLM call, not per user turn: assistant usage entries are
- * appended at every message_end, the footer recomputes on every render frame
- * (cached by session id / leaf / entry count / model), and message_end and
- * agent_end events nudge a re-render.
- *
- * Quota: when the active provider has a quota adapter (lib/quota), its
- * 5-hour window renders right-aligned on line 1 as a bar with percentage,
- * local reset clock time, and remaining time, followed by compact
- * segments for the other blocking windows (" · wk 13%"). When one of
- * those is exhausted the 5h bar collapses and only that window shows,
- * with its reset day/clock and remaining time. Non-blocking windows (zai
- * monthly) stay out of the footer. The quota is account-wide, so the data
- * comes from the shared monitor in lib/quota-monitor.ts, pointed at the
- * active provider on session start and model change: while the footer
- * is installed it subscribes (keeping one poll loop alive for all
- * extensions), the monitor polls every 5 minutes mid-window, at most every
- * minute while exhausted, and every 15s through a reset, plus a nudge
- * after each turn; the countdown recomputes from the cached reset time on
- * a 1-minute render tick. A failed fetch keeps the last data (dim, `*`
- * marker); the failure logs once per streak, then stays quiet. The quota
- * hides when the provider has no adapter or no fetch ever succeeded.
- * /usage [provider] prints every window and the plan of the active (or
- * named) provider. With no usage in the current window the API omits the
- * window reset time; the bar then shows 0% without a countdown (the next
- * request starts a fresh window).
- *
- * The pwd line shows only the last cwd segment and git branch (near-white,
- * session name dim); the model name and thinking level are near-white;
- * extension statuses match the built-in footer. Re-applied automatically on
- * every session switch (/new, /resume, /fork, /clone) and on /reload.
- * Toggle with /stats-footer.
+ * Below 60 columns the quota moves to its own line and the model hides.
  */
 
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -75,17 +24,7 @@ import { formatClock, formatRemaining } from "../lib/time-utils.ts";
 
 type PiModel = NonNullable<ExtensionContext["model"]>;
 
-// ---------------------------------------------------------------------------
-// Formatting helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Format token counts for compact footer display (same rules as the built-in
- * footer). `megaAt` sets when the k -> M switch happens: I/O counters switch
- * at 1M, but context pairs share the unit until 10M so "64k / 1000k" never
- * becomes "64k / 1.0M". The M unit is always millions; `megaAt` only sets
- * when the switch happens.
- */
+/** `megaAt` sets the k -> M switch: context pairs pass 10M so "64k / 1000k" never becomes "64k / 1.0M". */
 export function formatTokens(count: number, megaAt = 1_000_000): string {
   if (count < 1000) return String(count);
   if (count < 10_000) return `${(count / 1000).toFixed(1)}k`;
@@ -94,7 +33,6 @@ export function formatTokens(count: number, megaAt = 1_000_000): string {
   return `${Math.round(count / 1_000_000)}M`;
 }
 
-/** Shorten the cwd like the built-in footer (~ for home). */
 function formatCwd(cwd: string, home: string): string {
   if (!home) return cwd;
   const r = relative(resolve(home), resolve(cwd));
@@ -104,19 +42,12 @@ function formatCwd(cwd: string, home: string): string {
   return r === "" ? "~" : `~${sep}${r}`;
 }
 
-/** Collapse whitespace in extension status texts. */
 function sanitizeStatusText(text: string): string {
   return text
     .replace(/[\r\n\t]/g, " ")
     .replace(/ +/g, " ")
     .trim();
 }
-
-// ---------------------------------------------------------------------------
-// Provider quota. Fetching, polling cadence, and reset detection live in the
-// shared monitor (lib/quota-monitor.ts); this layer only caches the latest
-// report and renders it.
-// ---------------------------------------------------------------------------
 
 let quotaReport: QuotaReport | null = null;
 let quotaStale = false;
@@ -132,7 +63,6 @@ export function formatCountdown(resetAt: number): string {
   return `${Math.floor(minutes / 1440)}d${Math.floor((minutes % 1440) / 60)}h`;
 }
 
-/** Reset clock, prefixed with the weekday once it is a day or more away. */
 function formatResetClock(resetAt: number): string {
   const clock = formatClock(resetAt);
   return resetAt - Date.now() >= DAY_MS
@@ -170,13 +100,7 @@ function compactSegment(w: QuotaWindow, withReset: boolean): QuotaSegment {
   };
 }
 
-/**
- * The footer quota for the active provider: the 5h bar plus compact
- * segments for the other blocking windows, or only the first exhausted
- * non-5h window (with its reset) since the 5h headroom is moot then.
- * Empty when the provider has no adapter or no report for it exists yet.
- * `primaryOnly` drops the secondary segments for the narrow layout.
- */
+/** When a non-5h window is exhausted only it shows: the 5h headroom is moot then. */
 export function quotaText(
   report: QuotaReport | null,
   provider: string | undefined,
@@ -208,8 +132,6 @@ export function quotaText(
     .join(theme.fg("dim", " · "));
 }
 
-/** Reset suffix for /usage: clock and countdown within a day, otherwise
- * the locale date. */
 function usageResetText(resetAt: number | null, now: number): string {
   if (resetAt === null) return "";
   return resetAt - now < DAY_MS
@@ -217,8 +139,6 @@ function usageResetText(resetAt: number | null, now: number): string {
     : `, resets ${new Date(resetAt).toLocaleString()}`;
 }
 
-/** /usage output: the plan (if any) and every window with its percent,
- * used/total when known, and reset. */
 export function usageLines(report: QuotaReport, now = Date.now()): string[] {
   const lines = [`${report.provider} quota`];
   if (report.plan) lines.push(`plan: ${report.plan}`);
@@ -231,10 +151,6 @@ export function usageLines(report: QuotaReport, now = Date.now()): string[] {
   }
   return lines;
 }
-
-// ---------------------------------------------------------------------------
-// Stats computation
-// ---------------------------------------------------------------------------
 
 interface Stats {
   input: number;
@@ -305,11 +221,6 @@ export function computeStats(ctx: ExtensionContext): Stats {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Footer line builders (pure: styled string in, styled string out)
-// ---------------------------------------------------------------------------
-
-/** Line 1 left half: last cwd segment (branch) • session name. */
 export function pwdLineText(
   cwd: string,
   branch: string,
@@ -327,7 +238,6 @@ export function pwdLineText(
   return pwd;
 }
 
-/** Line 2 left half: In/Out tokens, per-step delta, context/window. */
 export function statsParts(s: Stats, theme: Theme): string[] {
   const parts: string[] = [];
   const io: string[] = [];
@@ -339,7 +249,6 @@ export function statsParts(s: Stats, theme: Theme): string[] {
   if (s.delta !== null) {
     const triangle = s.delta >= 0 ? "▲" : "▼";
     const text = `${triangle} ${formatTokens(Math.abs(s.delta), 10_000_000)}`;
-    // Negative means the context shrank (compaction) - highlight it.
     parts.push(
       s.delta < 0 ? theme.fg("success", text) : theme.fg("text", text),
     );
@@ -358,7 +267,6 @@ export function statsParts(s: Stats, theme: Theme): string[] {
   return parts;
 }
 
-/** Model id plus thinking level, optionally prefixed with the provider. */
 export function modelBaseText(
   model: PiModel | undefined,
   thinkingLevel: string,
@@ -376,7 +284,6 @@ export function modelBaseText(
   return text;
 }
 
-/** Wide layout line 1: quota right-aligned next to the pwd text. */
 export function withQuotaOnLine1(
   line1: string,
   quota: string,
@@ -394,8 +301,6 @@ export function withQuotaOnLine1(
     : truncateToWidth(quota, width, "");
 }
 
-/** Wide layout line 2: stats left, model right-aligned; drops the model
- * (not the stats) when they do not both fit. */
 export function statsAndModelLine(
   parts: string[],
   model: PiModel | undefined,
@@ -433,7 +338,6 @@ export function statsAndModelLine(
   return statsLeft;
 }
 
-/** Line 3: extension statuses (like the built-in footer). */
 export function extensionStatusLine(
   statuses: Map<string, string>,
   width: number,
@@ -447,17 +351,10 @@ export function extensionStatusLine(
   return truncateToWidth(theme.fg("dim", text), width, theme.fg("dim", "..."));
 }
 
-// ---------------------------------------------------------------------------
-// Footer installation
-// ---------------------------------------------------------------------------
-
 function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
   ctx.ui.setFooter((tui, theme, footerData) => {
     const unsubBranch = footerData.onBranchChange(() => tui.requestRender());
-    // Usage entries land right after message_end (deferred one tick so the
-    // entry is already appended) and agent_end fires when a turn settles -
-    // together these re-render the footer at every LLM call, not just at
-    // the end of a user turn.
+    // Defer one tick so the usage entry is already appended when the footer re-renders.
     const unsubMessageEnd = pi.on("message_end", () => {
       setTimeout(() => tui.requestRender(), 0);
     });
@@ -468,8 +365,7 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
       tui.requestRender();
     });
     const unsubQuotaError = quotaMonitor.on("error", (err) => {
-      // Keep showing the last known window; mark it stale. The first
-      // failure of a streak logs once - a persistent outage must not spam.
+      // Log once per failure streak so a persistent outage does not spam.
       if (quotaReport) quotaStale = true;
       if (!quotaFailureLogged) {
         quotaFailureLogged = true;
@@ -518,7 +414,6 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
       render(width: number): string[] {
         const s = getStats();
 
-        // Line 1: last cwd segment (git branch) • session name.
         const lines: string[] = [
           truncateToWidth(
             pwdLineText(
@@ -533,8 +428,6 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
         ];
 
         if (width < 60) {
-          // Narrow: primary quota segment above the stats; the model name
-          // and the secondary quota segments hide.
           const quota = quotaText(
             quotaReport,
             ctx.model?.provider,
@@ -551,7 +444,6 @@ function installStatsFooter(pi: ExtensionAPI, ctx: ExtensionContext) {
             ),
           );
         } else {
-          // Wide: quota right-aligned on line 1, model right-aligned on line 2.
           const quota = quotaText(
             quotaReport,
             ctx.model?.provider,

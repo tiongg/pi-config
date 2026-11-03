@@ -2,10 +2,6 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type Handler = (event: any, ctx: any) => any;
 
-/**
- * Recording stub for ExtensionAPI: captures registrations so tests can
- * dispatch synthetic events and inspect what the extension registered.
- */
 export function createPiStub() {
   const handlers = new Map<string, Handler[]>();
   const commands = new Map<string, any>();

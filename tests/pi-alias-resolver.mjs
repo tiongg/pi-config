@@ -1,7 +1,5 @@
-// Resolves the @earendil-works/* bare specifiers used by the extensions to
-// the installed pi package, so tests can run without a local npm install.
-// Override the location with PI_TEST_ROOT if pi lives elsewhere (defaults to
-// the global npm install inside the pi-sandbox container).
+// Points the @earendil-works/* specifiers at the installed pi package.
+// PI_TEST_ROOT overrides the location (default: the sandbox image's global install).
 import { pathToFileURL } from "node:url";
 
 const PI_ROOT =

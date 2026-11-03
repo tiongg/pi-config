@@ -5,7 +5,6 @@ import { ctxWithStream, textDelta } from "./helpers.ts";
 
 type Handler = (event: any, ctx: any) => any;
 
-/** Stub capturing before_agent_start + session-name state for this extension. */
 function createNamingStub(opts: {
   initialName?: string;
   nameAfterStream?: string;
@@ -152,7 +151,7 @@ describe("before_agent_start handler", () => {
     ext(pi);
     await dispatch("please fix the auth token refresh bug");
     await settle();
-    assert.equal(state.named, undefined); // auto-name discarded
+    assert.equal(state.named, undefined);
   });
 
   it("discards the name when the session switched mid-flight", async () => {

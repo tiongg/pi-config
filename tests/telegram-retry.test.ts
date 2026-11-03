@@ -67,7 +67,7 @@ describe("TelegramTransport retry profiles", () => {
 
     const api = mockTransport(() => "api", (e) => errors.push(e));
     await api.transport.sendToTopic(7, "hello");
-    // 1 initial + 2 API retries, unchanged from the original behavior.
+    // 1 initial + 2 API retries.
     assert.equal(api.attempts("sendMessage"), 3);
     assert.ok(errors.every((e) => /sendMessage/.test(e.message)));
   });

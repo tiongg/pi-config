@@ -55,7 +55,6 @@ function makeSessionsTree() {
   return tree;
 }
 
-/** Register the extension against a temp state file and a ctx for `tree`. */
 function makeHarness(tree: Tree) {
   const stateFile = join(mkdtempSync(join(tmpdir(), "pi-cleanup-state-")), "state.json");
   setStateStore(createStateStore(stateFile));
@@ -125,8 +124,8 @@ describe("automatic sweep on session_start", () => {
 
     await start();
 
-    assert.equal(existsSync(tree.stale), true); // nothing deleted
-    assert.deepEqual(notified, []); // fully silent
+    assert.equal(existsSync(tree.stale), true);
+    assert.deepEqual(notified, []);
     assert.equal(createStateStore(stateFile).getItem("staleSessions.lastRun"), recent);
     assert.equal(createStateStore(stateFile).getItem("staleSessions.lastCleanup"), null);
   });
@@ -153,18 +152,15 @@ describe("/cleanup dry", () => {
 
     await cleanup("dry");
 
-    // Nothing deleted, including the unprotected stale files.
     assert.equal(existsSync(tree.stale), true);
     assert.equal(existsSync(tree.oldStale), true);
     assert.equal(existsSync(tree.fresh), true);
     assert.equal(existsSync(tree.current), true);
 
-    // No state writes in dry mode.
     const store = createStateStore(stateFile);
     assert.equal(store.getItem("staleSessions.lastRun"), null);
     assert.equal(store.getItem("staleSessions.lastCleanup"), null);
 
-    // One listing: each candidate's relative path, age, size + summary.
     assert.equal(notified.length, 1);
     const { message, type } = notified[0];
     assert.equal(type, "info");

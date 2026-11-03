@@ -1,12 +1,7 @@
 /**
- * step-panel: replaces per-tool transcript boxes with one fixed-height panel
- * per agent turn. All tool calls render zero transcript lines; a live panel
- * (widget pinned above the editor) shows step summaries on the left and the
- * active step's output tail on the right. When the final assistant response
- * (a message without tool calls) completes, the final state of every step is
- * appended to the transcript as a dim history card right before that response;
- * if the run ends without such a message (error, abort mid-tools), the card is
- * appended at settlement instead.
+ * step-panel: hides per-tool transcript boxes and shows one live panel per
+ * agent turn above the editor. When the turn ends, every step's final state
+ * is appended to the transcript as a dim history card.
  */
 
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";

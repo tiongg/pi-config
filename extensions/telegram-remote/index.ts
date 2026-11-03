@@ -1,17 +1,8 @@
 /**
- * telegram-remote - drive the current pi session from a Telegram forum
- * topic (one topic per session).
- *
- * Layers: telegram.ts owns the grammY transport (zero pi imports); this
- * module maps THIS session onto one topicId, wires pi events outbound and
- * injects inbound messages via pi.sendUserMessage(). Inbound messages for
- * a foreign topicId are ignored at the bridge - that is the seam a future
- * multi-session build will hook into.
- *
- * TUI commands: /remote on [label] | off | status | setup.
- * State persists as "telegram-remote" custom entries on the session
- * branch ({ topicId, label } or { deleted: true }); polling is never
- * auto-started, only via /remote on or the /remote setup probe.
+ * Maps this session onto one Telegram forum topic; telegram.ts owns the
+ * grammY transport (zero pi imports). Inbound messages for a foreign topicId
+ * are ignored here - the seam for a future multi-session build. Polling is
+ * never auto-started, only via /remote on or the /remote setup probe.
  */
 
 import type {
@@ -88,7 +79,6 @@ function formatDuration(ms: number): string {
   return `${seconds}s`;
 }
 
-/** One-line tool-args summary: agent + task for subagent-style calls, JSON otherwise. */
 function summarizeArgs(args: unknown, cap: number): string {
   const input = (args ?? {}) as Record<string, unknown>;
   const parts: string[] = [];
@@ -225,8 +215,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
     runtimeCtx?.ui.notify(text, "info");
   }
 
-  // --- lock file ---------------------------------------------------------
-
   async function readLock(): Promise<LockInfo | undefined> {
     try {
       return JSON.parse(await readFile(LOCK_PATH, "utf8")) as LockInfo;
@@ -269,7 +257,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
     lockTimer = undefined;
   }
 
-  /** False (with a loud notify) when a live foreign pid owns the poller. */
   async function acquireLock(label: string, ctx: ExtensionContext): Promise<boolean> {
     const lock = await readLock();
     if (lock && lock.pid !== process.pid && pidAlive(lock.pid)) {
@@ -292,8 +279,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
     const state = pidAlive(lock.pid) ? "owned" : "stale lock";
     return `poller: ${state} by pid ${lock.pid}${lock.label ? ` (${lock.label})` : ""}, since ${lock.ts}`;
   }
-
-  // --- inbound -----------------------------------------------------------
 
   function inject(
     ctx: ExtensionCommandContext,
@@ -364,7 +349,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
     }
   }
 
-  /** Starts polling; rejects (e.g. PollConflictError) so /remote on can fail loudly. */
   async function wireInbound(ctx: ExtensionCommandContext): Promise<void> {
     const sender = transport;
     if (!sender) return;
@@ -399,8 +383,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
     );
   }
 
-  // --- lifecycle ---------------------------------------------------------
-
   async function deactivate(): Promise<void> {
     clearRemoteAskProvider(askProvider);
     pendingQueued.length = 0;
@@ -429,11 +411,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
     return "inactive";
   }
 
-  /**
-   * Answers gate prompts (extensions/lib/remote-ask) in the topic.
-   * Returns a cancellable handle: askUser races this against a TUI confirm
-   * and cancels the loser, so approvals are answerable from both sides.
-   */
   const askProvider: RemoteAskProvider = (
     question,
     detail,
@@ -477,7 +454,7 @@ export default function telegramRemote(pi: ExtensionAPI) {
     void ask.result.then(done, done);
     return {
       answer: ask.result.then((outcome) => {
-        if (outcome === undefined) return undefined; // not sent or cancelled
+        if (outcome === undefined) return undefined;
         if (outcome === "timeout") return false; // fail-safe deny
         return outcome.data === "allow";
       }),
@@ -507,8 +484,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
       },
     });
   }
-
-  // --- TUI commands ------------------------------------------------------
 
   async function cmdOn(
     labelArg: string,
@@ -734,8 +709,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
     },
   });
 
-  // --- pi events ---------------------------------------------------------
-
   pi.on("session_start", (_event, ctx) => {
     stored = undefined;
     for (const entry of ctx.sessionManager.getBranch()) {
@@ -832,7 +805,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
     if (!current || !sender || message.role !== "user") return;
     const text = messageText(message.content);
     if (text.startsWith("[tg] ")) {
-      // A queued telegram message reached the agent: quote it as sent.
       const index = pendingQueued.findIndex((q) => q.text === text);
       if (index !== -1) {
         const [queued] = pendingQueued.splice(index, 1);
@@ -855,8 +827,6 @@ export default function telegramRemote(pi: ExtensionAPI) {
     const current = active;
     const sender = transport;
     if (!current || !sender) return;
-    // A two-sided ask already put the question in the topic with buttons;
-    // forwarding "waiting for input" for it would be noise.
     if (askDepth > 0) return;
     const title = event.title ? `: ${event.title}` : "";
     await sender.sendToTopic(

@@ -59,7 +59,6 @@ function memoryStore(initial?: Record<string, unknown>): StateStore {
   };
 }
 
-/** Adapter lookup serving one fake adapter per provider. */
 function adapters(
   fetchers: Record<string, (apiKey: string) => Promise<QuotaReport>>,
 ): (provider: string) => QuotaAdapter | undefined {
@@ -485,7 +484,6 @@ describe("quota monitor providers", () => {
     assert.equal(zai.mock.callCount(), 1);
     assert.equal(anthropic.mock.callCount(), 1);
 
-    // Each provider persists under its own key.
     assert.equal(store.getItem<{ report: QuotaReport }>("quota:zai:cache")?.report.provider, "zai");
     assert.equal(
       store.getItem<{ report: QuotaReport }>("quota:anthropic:cache")?.report.provider,

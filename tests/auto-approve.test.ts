@@ -77,7 +77,7 @@ describe("tool_call handler", () => {
     assert.equal(first, undefined);
     const [second] = await dispatch("tool_call", bashEvent(command), ctx);
     assert.equal(second, undefined);
-    assert.equal(ctx.calls(), 1); // second call hit the per-command cache
+    assert.equal(ctx.calls(), 1);
   });
 
   it("blocks when the user declines an ASK verdict", async () => {

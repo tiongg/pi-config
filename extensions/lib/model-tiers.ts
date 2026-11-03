@@ -1,12 +1,4 @@
-/**
- * Provider-agnostic model tiers for helper calls (classifiers, naming).
- *
- * Extensions ask for a tier (fast | normal | high) and get the matching
- * model of the ACTIVE provider (ctx.model.provider), so helper calls bill
- * against whatever the user is logged into. With no active model the
- * anthropic map is tried. When the provider has no tier map or the mapped
- * model is not registered, the active model is used.
- */
+/** Tiers resolve against the active provider so helper calls bill against whatever the user is logged into. */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -27,7 +19,6 @@ export const MODEL_TIERS: Record<string, TierMap> = {
   },
 };
 
-/** Tier model for the active provider, else the active model, else undefined. */
 export function resolveModel(
   ctx: Pick<ExtensionContext, "model" | "modelRegistry">,
   tier: ModelTier,

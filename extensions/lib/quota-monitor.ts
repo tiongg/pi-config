@@ -1,32 +1,10 @@
 /**
- * Shared quota monitor - one poll loop, many listeners.
- *
- * stats-footer (renders the quota bars) and /continue (fires queued
- * prompts) both need quota data; polling independently doubles the
- * requests and lets their views drift apart. The monitor polls only the
- * active provider, set with setProvider (pi resolves the API key, so
- * OAuth refresh stays pi's job); switching providers drops all in-memory
- * state. Providers without a quota adapter leave the monitor idle.
- * Events:
- * - "report": every successful fetch (fresh data for footers/widgets).
- * - "reset": a blocking window rolled over - its reset time moved, it
- *   closed after a reset, or headroom returned. Verify with hasQuota
- *   before acting: another session may already have burned the new window.
- * - "error": a fetch failed (retry is internal).
- *
- * While at least one listener is subscribed the monitor polls on an
- * adaptive cadence: every 5 minutes with headroom, at most every minute
- * while a blocking window reads exhausted (the reset can shift), and
- * every 15s from just before a reported reset until the endpoint rolls
- * the window over. With no listeners all timers stop. jiti shares one
- * module instance across extensions, so `quotaMonitor` is a true
- * process-wide singleton.
- *
- * Every successful fetch also persists the report (plus fetch time) to
- * the shared state store under a per-provider key, and getCachedReport
- * reads through to that cache when this process has not fetched anything
- * itself - so pi sessions and processes share the last known quota
- * across restarts.
+ * Shared quota monitor: one poll loop for every extension (stats-footer, /continue) so
+ * they do not double the requests or drift apart. jiti shares one module instance across
+ * extensions, so `quotaMonitor` is a process-wide singleton. Polls only while a listener
+ * is subscribed. On "reset", verify with hasQuota before acting: another session may
+ * already have burned the new window. Successful reports persist to the shared state
+ * store, so other sessions and restarts can read them via getCachedReport.
  */
 
 import { EventEmitter } from "node:events";
@@ -37,14 +15,9 @@ import type { QuotaAdapter, QuotaReport, QuotaWindow } from "./quota/quota.types
 import { hasQuota, wakeTime } from "./quota/quota.utils.ts";
 import { state, type StateStore } from "./state.ts";
 
-/** Tight cadence through a pending or just-passed reset. */
 export const QUOTA_POLL_MIN_MS = 15_000;
-/** Relaxed cadence with headroom. */
 export const QUOTA_POLL_MAX_MS = 5 * 60_000;
-/** Cadence cap while a blocking window reads exhausted. */
 export const QUOTA_EXHAUSTED_POLL_MS = 60_000;
-/** Delay before retrying after a failed fetch (longer when the endpoint
- * sends Retry-After). */
 export const QUOTA_RETRY_MS = 60_000;
 /** Buffer past a reported reset before the endpoint is expected to roll. */
 const RESET_BUFFER_MS = 30_000;
@@ -69,28 +42,21 @@ export type QuotaMonitor = {
    * A different provider drops the in-memory report; an unsupported or
    * undefined provider stops polling. */
   setProvider(provider: string | undefined, getApiKey: QuotaApiKeyGetter): void;
-  /** The provider being polled, or null when none is supported. */
   getProvider(): string | null;
-  /** Subscribe to an event; returns an unsubscribe function. The first
-   * subscription starts the poll loop, the last unsubscribe stops it. */
+  /** The first subscription starts the poll loop, the last unsubscribe stops it. */
   on<K extends keyof QuotaEventMap>(
     event: K,
     listener: (...args: QuotaEventMap[K]) => void,
   ): () => void;
   /** Ask for an immediate re-check (no-op while one is in flight). */
   refresh(): void;
-  /** The most recent successful report, or null before the first. */
   getReport(): QuotaReport | null;
-  /** The most recent successful report plus when it was fetched - the
-   * pair a caller needs to judge staleness when a fresh fetch fails.
-   * Reads through to the shared persistent cache when this process has
-   * not fetched anything itself, so other sessions' data counts too. */
+  /** Falls back to the shared persistent cache when this process has not fetched anything, so other sessions' data counts too. */
   getCachedReport(): CachedQuota | null;
 };
 
 const CLOSED_WINDOW = { percent: 0, resetAt: null };
 
-/** True when `next` shows the window the rollover already passed. */
 function didWindowReset(
   p: QuotaWindow,
   n: Pick<QuotaWindow, "percent" | "resetAt">,
@@ -129,13 +95,7 @@ const clampPoll = (target: number, now: number): number =>
     QUOTA_POLL_MAX_MS,
   );
 
-/**
- * How long to wait before the next poll, given the freshest report. Aims
- * 30s past the relevant reset (the wake time when exhausted, otherwise the
- * soonest blocking reset), clamped to [15s, 5min]; while exhausted it never
- * waits longer than a minute because the reset can shift at any time. A
- * null report (nothing known yet) checks at once.
- */
+/** Aims 30s past the relevant reset, clamped to [15s, 5min]; while exhausted, capped at a minute because the reset can shift at any time. */
 export function nextQuotaPollDelay(
   report: QuotaReport | null,
   now: number,
@@ -155,8 +115,6 @@ export function nextQuotaPollDelay(
     : QUOTA_POLL_MAX_MS;
 }
 
-/** State-store key for a provider's persisted quota cache (shared across
- * all pi sessions and processes on the machine). */
 const cacheKey = (provider: string): string => `quota:${provider}:cache`;
 
 function isQuotaWindow(w: any): boolean {
@@ -170,8 +128,6 @@ function isQuotaWindow(w: any): boolean {
   );
 }
 
-/** Read and validate the persisted cache entry: anything corrupt,
- * misshapen, for another provider, or older than the TTL reads as absent. */
 function readPersistedCache(
   store: StateStore,
   provider: string,
@@ -319,11 +275,8 @@ export function createQuotaMonitor(
   };
 }
 
-/** Shared monitor over the live endpoints (one poll loop per process). */
 export const quotaMonitor: QuotaMonitor = createQuotaMonitor();
 
-/** Point the shared monitor at the active provider, with pi's model
- * registry resolving its key. */
 export function trackQuotaProvider(
   provider: string | undefined,
   keys: QuotaKeySource,

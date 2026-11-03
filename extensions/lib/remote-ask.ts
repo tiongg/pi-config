@@ -1,26 +1,14 @@
 /**
- * Routes approval prompts to the active remote bridge (telegram-remote)
- * alongside a ctx.ui.confirm in the TUI.
+ * askUser() asks gate prompts on both the TUI and the active remote bridge
+ * (telegram-remote) at once; the first answer wins and dismisses the other.
  *
- * Gate extensions (auto-approve) call askUser() instead of ctx.ui.confirm
- * so their ASK prompts reach the user wherever they are: while a remote
- * bridge is active the question is asked on BOTH sides at once - a TUI
- * confirm dialog and the bridge's remote prompt (Telegram Allow/Deny
- * buttons) - and the first answer wins, dismissing the other side.
- *
- * The remote provider resolves:
- *   true/false - the remote user answered allow/deny (timeout denies)
- *   undefined  - the remote side could not ask; the TUI decides alone
- *
- * NOTE: pi loads every extension through its own jiti evaluation with the
- * module cache disabled, so plain module-level state is NOT shared between
- * extensions. The provider therefore lives on globalThis under a registered
- * symbol, which every copy of this module resolves to the same slot.
+ * pi loads every extension through its own jiti evaluation with the module
+ * cache disabled, so module-level state is not shared between extensions.
+ * The provider therefore lives on globalThis under a Symbol.for() slot.
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-/** A remote-side approval prompt, dismissable when the TUI answers first. */
 export type RemoteAsk = {
   /** true/false = decided remotely (unanswered timeout denies); undefined = remote unavailable. */
   answer: Promise<boolean | undefined>;
@@ -65,7 +53,7 @@ export async function askUser(
   try {
     remote = holder().provider?.(question, opts?.detail, timeoutMs);
   } catch {
-    remote = undefined; // provider itself failed; TUI-only
+    remote = undefined;
   }
   if (!remote) {
     return ctx.ui.confirm(question, opts?.detail ?? "");
@@ -97,7 +85,7 @@ export async function askUser(
       (answer) => {
         if (answer === undefined) return; // remote gone; the TUI side decides
         dismissedTui = true;
-        controller.abort(); // dismiss the TUI dialog
+        controller.abort();
         settle(answer);
       },
       () => undefined, // remote errored; the TUI side decides

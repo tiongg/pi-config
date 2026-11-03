@@ -1,33 +1,10 @@
 /**
- * pi auto-approve extension
+ * Auto-approves bash tool calls a fast-tier classifier deems safe; anything
+ * else asks the user once. Not a security boundary: the Docker container is,
+ * so a wrong approval can only damage the container.
  *
- * Classifies bash tool calls with the active provider's fast-tier model
- * (see lib/model-tiers.ts) and auto-approves safe ones, Claude-Code-
- * "auto-mode" style. Ambiguous or risky commands fall back to a single user
- * confirmation.
- *
- * SECURITY MODEL — read this before changing anything:
- *   The deterministic boundary is the Docker container pi runs in. Only the
- *   project (/workspace) and container-internal paths are reachable, so the
- *   worst case for a WRONG approval here is damage inside the container.
- *   This extension is a convenience/UX layer, never the security boundary.
- *
- * Decision order:
- *   1. Hard blocks (e.g. `git push`) — blocked deterministically, always.
- *   2. Trivially-safe read/local commands — allowed without a model call.
- *   3. Everything else — classified by the fast model:
- *        ALLOW -> run without asking
- *        ASK   -> one user confirmation prompt
- *   4. Classifier error/timeout/unavailable -> user confirmation (fail-safe).
- *
- * Override the classifier via env vars (in the Dockerfile or `docker run -e`);
- * both must be set, otherwise the fast tier is used:
- *   PI_APPROVAL_PROVIDER  (e.g. "zai")
- *   PI_APPROVAL_MODEL     (e.g. "glm-5.3-flash")
- *
- * Activation: inert unless PI_AUTO_APPROVE=1 (set in the sandbox image).
- * The shared agent dir also loads this file on the host, where the Docker
- * boundary does not exist - there it must never auto-approve anything.
+ * Override the classifier with PI_APPROVAL_PROVIDER + PI_APPROVAL_MODEL
+ * (both required, otherwise the fast tier is used).
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { resolveModel } from "../lib/model-tiers.ts";
@@ -36,7 +13,6 @@ import { askUser } from "../lib/remote-ask.ts";
 const CLASSIFIER_TIMEOUT_MS = 20_000;
 const CLASSIFIER_MAX_TOKENS = 2048;
 
-/** Commands that are always blocked, regardless of any classifier verdict. */
 const HARD_BLOCKS: { test: RegExp; reason: string }[] = [
 	{
 		// Matches `git push`, `git -C /workspace push`, `... && git push origin`.
@@ -48,15 +24,9 @@ const HARD_BLOCKS: { test: RegExp; reason: string }[] = [
 	},
 ];
 
-/**
- * Shell metacharacters that disqualify a command from the fast path.
- * Commands containing any of these always go to the classifier.
- */
 const SHELL_METACHARS = /[;&|<>`$()\n\r]/;
 
-/** Simple read-only / inspection commands that never need a model call.
- * No "env": it dumps the whole environment, including anything passed
- * through `docker run -e`. */
+/** No "env": it dumps the whole environment, including `docker run -e` values. */
 const SAFE_COMMANDS = new Set([
 	"ls", "pwd", "cat", "head", "tail", "wc", "file", "stat", "du", "df",
 	"echo", "printf", "which", "whoami", "id", "date", "uname",
@@ -64,12 +34,7 @@ const SAFE_COMMANDS = new Set([
 	"sleep", "basename", "dirname", "realpath", "md5sum", "sha256sum",
 ]);
 
-/**
- * git subcommands safe for the fast path. Includes local history-changing
- * operations (commit, branch, checkout, merge, rebase) — the project is
- * git-backed and the user has granted full control over it. `push` is
- * handled by HARD_BLOCKS and must never appear here.
- */
+/** Includes history-changing ops: the user granted full control over the git-backed project. `push` is in HARD_BLOCKS and must never appear here. */
 const SAFE_GIT_SUBCOMMANDS = new Set([
 	"status", "diff", "log", "show", "blame", "remote", "tag", "describe",
 	"rev-parse", "shortlog", "ls-files", "merge-base", "reflog", "grep",
@@ -79,7 +44,6 @@ const SAFE_GIT_SUBCOMMANDS = new Set([
 	"config", "apply", "am", "clean",
 ]);
 
-/** Verdict cache: command -> auto-allowed by classifier. */
 const cache = new Map<string, boolean>();
 
 export function fastPathAllow(cmd: string): boolean {
@@ -128,7 +92,6 @@ export async function classify(
 	command: string,
 	timeoutMs: number = CLASSIFIER_TIMEOUT_MS,
 ): Promise<"ALLOW" | "ASK"> {
-	// scoped to the function so the finally block can clear it
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const model = classifierModel(ctx);
@@ -169,7 +132,7 @@ export async function classify(
 
 		return /^\s*ALLOW\b/i.test(text) ? "ALLOW" : "ASK";
 	} catch {
-		return "ASK"; // fail-safe: ask the user
+		return "ASK";
 	} finally {
 		clearTimeout(timer);
 	}
@@ -187,17 +150,14 @@ export default function (pi: ExtensionAPI) {
 		const command = String((event.input as any)?.command ?? "");
 		if (!command.trim()) return;
 
-		// 1. Deterministic hard blocks.
 		for (const hb of HARD_BLOCKS) {
 			if (hb.test.test(command)) {
 				return { block: true, reason: hb.reason };
 			}
 		}
 
-		// 2. Fast path: trivially safe commands.
 		if (fastPathAllow(command)) return;
 
-		// 3. Classifier, with a per-command verdict cache.
 		if (cache.get(command) === true) return;
 		const verdict = await classify(ctx, command);
 		if (verdict === "ALLOW") {
@@ -206,8 +166,6 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 
-		// 4. Ask the user once - via the remote bridge (Telegram) when one is
-		// active, otherwise the TUI confirm below.
 		const ok = await askUser(
 			ctx,
 			`Classifier flagged this command (or the classifier was unavailable):\n\n  $ ${command}\n\nRun it anyway?`,
