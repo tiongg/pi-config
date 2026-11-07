@@ -16,6 +16,10 @@ Tool schemas, including custom tools from extensions, are declared with each req
 - Show file paths clearly when working with files
 - Delegate planned work as often as possible to subagents (i.e. reviewing different files, exploring the codebase, or implementation), so that the main context window does not get poluted with redudant context
 - When spawning subagents, always remind it to read `AGENTS.md` for guidelines before starting any work
+- Run tests as their own bash call with the project's
+  test command (e.g. `npm test`), optionally piped to
+  `tail`/`grep` to trim output. Do not bundle setup, scripts,
+  background processes, or other work into the same call.
 
 ## Style
 
