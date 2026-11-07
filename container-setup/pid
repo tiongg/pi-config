@@ -23,6 +23,8 @@
 #   PID_NETWORK     'host' to share the host network namespace. Needed only
 #                   for host services listening on loopback alone; it is a
 #                   weaker boundary (see README)
+#   PID_CLIPBOARD   1/0: run a host clipboard bridge (needs host node >= 24)
+#                   so pasting images works inside the container (default: 1)
 #
 # Also sets NPM_CONFIG_CACHE inside the volume so `npx -y pkg@latest` MCP
 # servers (playwright) reuse the downloaded package across boots instead of
@@ -78,6 +80,15 @@ ENV_ARGS=()
 [[ -n "$NAME"  ]] && ENV_ARGS+=(-e "GIT_AUTHOR_NAME=$NAME"  -e "GIT_COMMITTER_NAME=$NAME")
 [[ -n "$EMAIL" ]] && ENV_ARGS+=(-e "GIT_AUTHOR_EMAIL=$EMAIL" -e "GIT_COMMITTER_EMAIL=$EMAIL")
 
+# Terminal identity, so pi's image support detection sees the host terminal.
+for v in TERM_PROGRAM TERM_PROGRAM_VERSION KITTY_WINDOW_ID WEZTERM_PANE ITERM_SESSION_ID \
+         GHOSTTY_RESOURCES_DIR WT_SESSION COLORTERM WARP_SESSION_ID WARP_TERMINAL_SESSION_UUID \
+         TMUX TERMINAL_EMULATOR PI_IMAGE_PROTOCOL PI_TRUE_COLOR PI_HYPERLINKS; do
+  if [[ -n "${!v:-}" ]]; then
+    ENV_ARGS+=(-e "$v")
+  fi
+done
+
 # Must be read-write: anthropic OAuth rotates the refresh token on every
 # refresh, so a container that cannot persist the new token invalidates the
 # host's copy. pi writes auth.json in place, so a single-file mount works.
@@ -118,14 +129,58 @@ elif [[ -n "${PID_NETWORK:-}" ]]; then
   exit 1
 fi
 
-exec docker run --rm -it \
-  "${ENV_ARGS[@]}" \
+# Clipboard bridge: the container cannot reach the host clipboard, so a host
+# helper answers paste requests through files in a per-run shared dir (see
+# extensions/lib/clipboard-bridge.ts). Torn down by the EXIT trap below.
+CLIP_ARGS=()
+CLIP_DIR=""
+CLIP_PID=""
+cleanup_clipboard() {
+  if [[ -n "$CLIP_PID" ]]; then
+    kill "$CLIP_PID" 2>/dev/null || true
+    wait "$CLIP_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$CLIP_DIR" ]]; then
+    rm -rf "$CLIP_DIR"
+  fi
+}
+trap cleanup_clipboard EXIT
+if [[ "${PID_CLIPBOARD:-1}" != "0" ]]; then
+  CLIP_BRIDGE="$HOST_AGENT_DIR/extensions/lib/clipboard-bridge.ts"
+  NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
+  if [[ ! -f "$CLIP_BRIDGE" ]]; then
+    echo "pid: clipboard bridge disabled: $CLIP_BRIDGE not found" >&2
+  elif [[ ! "$NODE_MAJOR" =~ ^[0-9]+$ ]] || (( NODE_MAJOR < 24 )); then
+    echo "pid: clipboard bridge disabled: needs host node >= 24 (PID_CLIPBOARD=0 to silence)" >&2
+  else
+    CLIP_ROOT="$HOST_AGENT_DIR/tmp/clipboard"
+    # Runs killed before their EXIT trap (SIGKILL, crash) leave their dir behind.
+    if [[ -d "$CLIP_ROOT" ]]; then
+      find "$CLIP_ROOT" -maxdepth 1 -name 'run.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+    fi
+    if CLIP_DIR="$(mkdir -p "$CLIP_ROOT" && mktemp -d "$CLIP_ROOT/run.XXXXXX")"; then
+      node "$CLIP_BRIDGE" "$CLIP_DIR" </dev/null >"$CLIP_DIR/bridge.log" 2>&1 &
+      CLIP_PID=$!
+      CLIP_ARGS=(-v "$CLIP_DIR:/run/pi-clipboard" -e "PI_CLIPBOARD_BRIDGE=/run/pi-clipboard")
+    else
+      echo "pid: clipboard bridge disabled: cannot create a run dir under $CLIP_ROOT" >&2
+      CLIP_DIR=""
+    fi
+  fi
+fi
+
+# ${a[@]+"${a[@]}"} expands empty arrays safely under set -u on bash 3.2.
+STATUS=0
+docker run --rm -it \
+  ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} \
   -e "NPM_CONFIG_CACHE=/root/.pi/agent/npm-cache" \
   "${NET_ARGS[@]}" \
   -v "$DIR:/workspace/$BASE" \
   -v "$VOLUME:/root/.pi/agent" \
-  "${AUTH_MOUNT[@]}" \
-  "${SYNC_MOUNT[@]}" \
-  "${RO[@]}" \
+  ${AUTH_MOUNT[@]+"${AUTH_MOUNT[@]}"} \
+  ${SYNC_MOUNT[@]+"${SYNC_MOUNT[@]}"} \
+  ${CLIP_ARGS[@]+"${CLIP_ARGS[@]}"} \
+  ${RO[@]+"${RO[@]}"} \
   -w "/workspace/$BASE" \
-  "$IMAGE" "${PI_ARGS[@]}"
+  "$IMAGE" ${PI_ARGS[@]+"${PI_ARGS[@]}"} || STATUS=$?
+exit "$STATUS"

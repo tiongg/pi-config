@@ -5,6 +5,7 @@ type Handler = (event: any, ctx: any) => any;
 export function createPiStub() {
   const handlers = new Map<string, Handler[]>();
   const commands = new Map<string, any>();
+  const shortcuts = new Map<string, any>();
   const entries: Array<{ type: string; data: unknown }> = [];
   const pi = {
     on: (event: string, handler: Handler) => {
@@ -14,6 +15,7 @@ export function createPiStub() {
       };
     },
     registerCommand: (name: string, def: any) => void commands.set(name, def),
+    registerShortcut: (key: string, def: any) => void shortcuts.set(key, def),
     registerToolRenderer: () => {},
     registerEntryRenderer: () => {},
     appendEntry: (type: string, data: unknown) => void entries.push({ type, data }),
@@ -23,7 +25,7 @@ export function createPiStub() {
     return Promise.all((handlers.get(event) ?? []).map((h) => h(payload, ctx)));
   };
 
-  return { pi, commands, entries, dispatch };
+  return { pi, commands, shortcuts, entries, dispatch };
 }
 
 /** Passthrough theme: rendered strings stay plain text, widths stay exact. */
