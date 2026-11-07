@@ -1,5 +1,5 @@
-import type { ImageContent, Model } from "@earendil-works/pi-ai";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PendingImage } from "./vision.types.ts";
 
 const MARKER_PATTERN = /\[Image #(\d+)\]/g;
@@ -57,7 +57,7 @@ export function markerInsertion(editorText: string, n: number): string {
 
 /** Error to show when the model cannot take the attached images, undefined when it can. */
 export function visionBlockMessage(
-  model: Model<any> | undefined,
+  model: ExtensionContext["model"],
   images: readonly PendingImage[],
 ): string | undefined {
   if (model?.input.includes("image")) return undefined;

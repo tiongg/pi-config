@@ -60,7 +60,7 @@ the same way.
 ## Platform requirements
 
 The clipboard is read on the machine that owns it
-(`extensions/lib/clipboard-reader.ts`):
+(`extensions/lib/clipboard/clipboard-reader.ts`):
 
 - **macOS**: nothing to install (`osascript`).
 - **WSL**: `powershell.exe` from Windows, reachable on `PATH`.

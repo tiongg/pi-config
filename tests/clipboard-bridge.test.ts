@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { requestClipboard, serveClipboard } from "../extensions/lib/clipboard-bridge.ts";
-import type { ClipboardContent } from "../extensions/lib/clipboard.types.ts";
+import { requestClipboard, serveClipboard } from "../extensions/lib/clipboard/clipboard-bridge.ts";
+import type { ClipboardContent } from "../extensions/lib/clipboard/clipboard.types.ts";
 
-const BRIDGE_SCRIPT = fileURLToPath(new URL("../extensions/lib/clipboard-bridge.ts", import.meta.url));
+const BRIDGE_SCRIPT = fileURLToPath(new URL("../extensions/lib/clipboard/clipboard-bridge.ts", import.meta.url));
 
 function makeDir() {
   return mkdtempSync(join(tmpdir(), "pi-clipboard-"));

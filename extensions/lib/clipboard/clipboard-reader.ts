@@ -6,13 +6,7 @@
 
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import type { ClipboardContent } from "./clipboard.types.ts";
-
-/** Resolves with stdout; rejects with execFile's error (code "ENOENT" when missing, killed on timeout). */
-export type CommandRunner = (command: string, args: string[]) => Promise<Buffer>;
-
-/** Filesystem checks behind WSL detection. */
-export type WslProbe = { procVersion(): string; inDocker(): boolean };
+import type { ClipboardContent, CommandRunner, WslProbe } from "./clipboard.types.ts";
 
 type ClipboardImage = { data: Buffer; mimeType: string };
 

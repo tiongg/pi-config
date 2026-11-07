@@ -10,7 +10,7 @@
  * answers UUID ids and creates tmp files with random names and O_EXCL: a
  * planted symlink must never redirect a host write.
  *
- * Host usage: node extensions/lib/clipboard-bridge.ts <dir>
+ * Host usage: node extensions/lib/clipboard/clipboard-bridge.ts <dir>
  */
 
 import { randomUUID } from "node:crypto";

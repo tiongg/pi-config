@@ -193,7 +193,7 @@ same layering trick as the auth forward: `mcp.json`, `SYSTEM.md`,
   which stays read-write because `telegram-remote` writes
   `config/.telegram-remote.lock` at runtime. Why: host pi loads or executes
   `extensions/`, `mcp.json`, `SYSTEM.md`, and `skills/`, and `pid` itself
-  runs `extensions/lib/clipboard-*.ts` on the host, so a writable mount lets
+  runs `extensions/lib/clipboard/*.ts` on the host, so a writable mount lets
   a container plant code that runs on the host. In the agent repo the
   project mount already exposes those files read-write, so the sync adds
   nothing there.
@@ -262,10 +262,10 @@ running on the host are reachable from inside the container at
 ## Clipboard bridge (pasting images)
 
 The container has no access to the host clipboard, so `pid` starts a small
-host helper (`extensions/lib/clipboard-bridge.ts`) for the lifetime of the
-run. pi inside the container asks it for the clipboard image through files
-in a shared directory and gets back the image, "no image", or a reason it
-could not read one. Clipboard text is never served.
+host helper (`extensions/lib/clipboard/clipboard-bridge.ts`) for the
+lifetime of the run. pi inside the container asks it for the clipboard image
+through files in a shared directory and gets back the image, "no image", or
+a reason it could not read one. Clipboard text is never served.
 
 - Each run gets its own directory, `mktemp -d` under
   `$PID_HOST_AGENT_DIR/tmp/clipboard/`, mounted at `/run/pi-clipboard`

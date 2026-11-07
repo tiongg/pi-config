@@ -158,7 +158,7 @@ fi
 
 # Clipboard bridge: the container cannot reach the host clipboard, so a host
 # helper answers paste requests through files in a per-run shared dir (see
-# extensions/lib/clipboard-bridge.ts). Torn down by the EXIT trap below.
+# extensions/lib/clipboard/clipboard-bridge.ts). Torn down by the EXIT trap below.
 CLIP_ARGS=()
 CLIP_DIR=""
 CLIP_PID=""
@@ -172,7 +172,7 @@ cleanup_clipboard() {
   fi
 }
 trap cleanup_clipboard EXIT
-CLIP_BRIDGE="$HOST_AGENT_DIR/extensions/lib/clipboard-bridge.ts"
+CLIP_BRIDGE="$HOST_AGENT_DIR/extensions/lib/clipboard/clipboard-bridge.ts"
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
 if [[ ! -f "$CLIP_BRIDGE" ]]; then
   echo "pid: clipboard bridge disabled: $CLIP_BRIDGE not found" >&2

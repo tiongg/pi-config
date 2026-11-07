@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { resetCapabilitiesCache, setCapabilities } from "@earendil-works/pi-tui";
-import { serveClipboard } from "../extensions/lib/clipboard-bridge.ts";
-import type { ClipboardContent } from "../extensions/lib/clipboard.types.ts";
+import { serveClipboard } from "../extensions/lib/clipboard/clipboard-bridge.ts";
+import type { ClipboardContent } from "../extensions/lib/clipboard/clipboard.types.ts";
 import {
   describeImage,
   highestImageNumber,

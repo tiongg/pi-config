@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isWsl, readClipboard, type CommandRunner } from "../extensions/lib/clipboard-reader.ts";
+import { isWsl, readClipboard } from "../extensions/lib/clipboard/clipboard-reader.ts";
+import type { CommandRunner } from "../extensions/lib/clipboard/clipboard.types.ts";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff]);
 

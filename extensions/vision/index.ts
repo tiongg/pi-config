@@ -9,7 +9,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getImageDimensions, type TUI } from "@earendil-works/pi-tui";
-import { readClipboardContent } from "../lib/clipboard.ts";
+import { readClipboardContent } from "../lib/clipboard/clipboard.ts";
 import {
   markerInsertion,
   nextImageNumber,
