@@ -57,7 +57,7 @@ there, docker machinery stays in `container-setup/`.
 - `mcp.json`, `skills/`, `AGENTS.md`, `SYSTEM.md`, ... — regular agent-dir
   config; `pid` live-mounts these into the container (see Config sync)
 - `container-setup/Dockerfile.pi` — the sandbox image (node 24, git,
-  ripgrep, bun, pi, seeded pi home). Build context is the **repo root**.
+  ripgrep, jq, ffmpeg, imagemagick, bun, pi, seeded pi home). Build context is the **repo root**.
 - `container-setup/entrypoint.sh` — image entrypoint: pre-warms the agent
   volume's package tree into the page cache, then `exec pi`. pi-subagents
   schedules a synchronous ESM preload (~4-5MB) one second after session
