@@ -35,6 +35,7 @@ See [container-setup/README.md](container-setup/README.md). Run `npm install` be
 ├── tests/                   # node:test suites for the extensions
 ├── skills/
 ├── container-setup/         # Dockerfile, pid, pibuild
+├── scripts/                 # host diagnostics (paste-probe.mjs: what your paste key sends)
 ├── mcp.json
 ├── SYSTEM.md
 └── AGENTS.md

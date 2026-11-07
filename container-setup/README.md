@@ -184,9 +184,24 @@ same layering trick as the auth forward: `mcp.json`, `SYSTEM.md`,
 `APPEND_SYSTEM.md`, `AGENTS.md`, `skills/`, `extensions/`, `prompts/`,
 `themes/`, `keybindings.json`, `models.json` (missing entries are skipped).
 
-- **Read-write by default**: host edits show up immediately (`/reload`
-  inside pi), and container-side writes (e.g. `pi mcp add`) persist to the
-  host copy. Nothing needs to be copied around ever again.
+- Host edits show up immediately (`/reload` inside pi). Nothing needs to be
+  copied around ever again.
+- **Write access depends on the project**. When the project dir is the host
+  agent dir itself (same physical path), every synced path is read-write,
+  so container-side writes (e.g. `pi mcp add`) persist to the host copy.
+  In any other project every synced path is read-only except `config/`,
+  which stays read-write because `telegram-remote` writes
+  `config/.telegram-remote.lock` at runtime. Why: host pi loads or executes
+  `extensions/`, `mcp.json`, `SYSTEM.md`, and `skills/`, and `pid` itself
+  runs `extensions/lib/clipboard-*.ts` on the host, so a writable mount lets
+  a container plant code that runs on the host. In the agent repo the
+  project mount already exposes those files read-write, so the sync adds
+  nothing there.
+- `PID_SYNC_RO=1` forces every synced path read-only (including
+  `config/`), `PID_SYNC_RO=0` forces every synced path read-write; any other
+  non-empty value is an error. When the sync is on, `pid` prints the chosen
+  mode as one line on stderr, e.g. `pid: agent config read-only except
+  config/ (set PID_SYNC_RO=0 to allow writes)`.
 - **settings.json and models-store.json are deliberately not synced**: the
   host settings load `pi-sandbox`/`pi-permission-system` (OS-level host
   packages that must not run inside Docker), and the models store carries
@@ -197,7 +212,7 @@ same layering trick as the auth forward: `mcp.json`, `SYSTEM.md`,
   host file (rename + write, as `sed -i`/vim do) while a container runs, the
   running container keeps the old copy until the next `pid`. Directory
   mounts (`skills/`, `extensions/`, ...) see edits immediately.
-- Controls: `PID_SYNC=0` disables, `PID_SYNC_RO=1` mounts config read-only,
+- Controls: `PID_SYNC=0` disables, `PID_SYNC_RO=1`/`0` forces the mode,
   `PID_SYNC_PATHS="..."` overrides the list, `PID_HOST_AGENT_DIR` points at
   the source dir (same variable the auth forward uses).
 
@@ -244,6 +259,41 @@ running on the host are reachable from inside the container at
   host-local service and bind host ports. Treat it as a per-run exception,
   not a default.
 
+## Clipboard bridge (pasting images)
+
+The container has no access to the host clipboard, so `pid` starts a small
+host helper (`extensions/lib/clipboard-bridge.ts`) for the lifetime of the
+run. pi inside the container asks it for the clipboard image through files
+in a shared directory and gets back the image, "no image", or a reason it
+could not read one. Clipboard text is never served.
+
+- Each run gets its own directory, `mktemp -d` under
+  `$PID_HOST_AGENT_DIR/tmp/clipboard/`, mounted at `/run/pi-clipboard`
+  (`PI_CLIPBOARD_BRIDGE` points pi at it). On exit `pid` stops the helper
+  and deletes the directory. The helper logs one line per answered request
+  (time and result) to `bridge.log` inside it, and `pid` records the
+  helper's PID in `helper.pid`. Directories left behind by a killed run are
+  removed by the next `pid`: right away when the recorded helper is no
+  longer running, or after a minute when `helper.pid` is missing (a run
+  that is still starting has not written it yet).
+- Requires host `node` 24 or newer (it runs the `.ts` file directly). With
+  an older or missing node, `pid` prints a warning and runs without the
+  bridge.
+- If the directory cannot be created, `pid` prints a warning and runs
+  without the bridge.
+- The helper reads the clipboard with the host's own tools: `osascript` on
+  macOS, `powershell.exe` on WSL, and `wl-clipboard` (Wayland) or `xclip`
+  (X11) on Linux, which must be installed.
+- Disable with `PID_CLIPBOARD=0`.
+
+`pid` also forwards the host terminal's identity variables when set
+(`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `KITTY_WINDOW_ID`, `WEZTERM_PANE`,
+`ITERM_SESSION_ID`, `GHOSTTY_RESOURCES_DIR`, `WT_SESSION`, `COLORTERM`,
+`WARP_SESSION_ID`, `WARP_TERMINAL_SESSION_UUID`, `TMUX`,
+`TERMINAL_EMULATOR`) and pi's own terminal overrides (`PI_IMAGE_PROTOCOL`,
+`PI_TRUE_COLOR`, `PI_HYPERLINKS`), so pi inside the container detects the
+same image support as on the host.
+
 ## Updating
 
 - **pi version**: edit the pin in `Dockerfile.pi`, rebuild (`pibuild`). The named volume
@@ -275,11 +325,20 @@ running on the host are reachable from inside the container at
 - The named volume holds container-local pi state; with credential
   forwarding enabled, the shared host `auth.json` (read-write) provides the
   provider credentials (zai API key, anthropic OAuth tokens). Anything
-  running inside the container as root could read it
-  — the same trust level as any tool using the agent. The config sync
-  mounts are read-write, so container code could also modify host config
-  files — they are git-backed, but treat edits you did not make
-  skeptically.
+  running inside the container as root could read it,
+  the same trust level as any tool using the agent. In the agent repo
+  the config sync mounts are read-write (elsewhere only `config/` is), so
+  container code could modify host config files there. They are
+  git-backed, but treat edits you did not make skeptically.
+- In any project the agent can still write `.git/hooks/` or set
+  `core.hooksPath` in `.git/config`, which runs on the next host git
+  command. Closing that needs `.git/config` read-only, which breaks normal
+  git use in the container.
+- While a `pid` session runs, any process in the container, including the
+  agent's bash tool, can request the current host clipboard image: the
+  bridge cannot tell a `ctrl+v` from `touch /run/pi-clipboard/req-x`.
+  Clipboard text is never served. Requests are logged to `bridge.log` in
+  the per-run directory; `PID_CLIPBOARD=0` disables the bridge.
 - Bind mount ownership: files created in the container are owned by root,
   matching this WSL setup. On multi-user hosts, match UIDs.
 - Prompt injection can still steer the model into doing things *inside* the

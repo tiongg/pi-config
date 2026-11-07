@@ -16,8 +16,9 @@
 #   PID_SYNC        1/0: live-mount agent-dir config (mcp.json, system
 #                   prompts, skills/, extensions/, ...) from the host agent
 #                   dir over the volume's copies (default: 1)
-#   PID_SYNC_RO     1/0: mount that config read-only instead of read-write
-#                   (default: 0 = read-write, container writes persist to host)
+#   PID_SYNC_RO     1 forces that config read-only, 0 forces it read-write.
+#                   Unset: read-write when the project is the host agent dir,
+#                   otherwise read-only except config/
 #   PID_SYNC_PATHS  space-separated list overriding which agent-dir entries
 #                   get mounted (see the SYNC_MOUNT block below for default)
 #   PID_NETWORK     'host' to share the host network namespace. Needed only
@@ -98,21 +99,49 @@ if [[ "${PID_FORWARD_AUTH:-1}" == "1" && -f "$HOST_AGENT_DIR/auth.json" ]]; then
   AUTH_MOUNT+=(-v "$HOST_AGENT_DIR/auth.json:/root/.pi/agent/auth.json")
 fi
 
+# Writable synced config lets a container plant code the host runs (extensions,
+# mcp.json, skills, the clipboard helper), so only the agent repo itself gets
+# it by default. config/ stays writable: telegram-remote writes its lock there.
+SYNC_RO="${PID_SYNC_RO:-}"
+if [[ -n "$SYNC_RO" && "$SYNC_RO" != "0" && "$SYNC_RO" != "1" ]]; then
+  echo "pid: PID_SYNC_RO must be 0 or 1 (got: $SYNC_RO)" >&2
+  exit 1
+fi
+
 # settings.json and models-store.json are deliberately NOT in the list: they
 # embed environment-specific state (the host's package set includes
 # pi-sandbox/pi-permission-system, which must not load inside Docker; the
 # store carries update-check timestamps both sides write).
 SYNC_MOUNT=()
 if [[ "${PID_SYNC:-1}" == "1" ]]; then
-  MODE="rw"
-  [[ "${PID_SYNC_RO:-0}" == "1" ]] && MODE="ro"
+  if [[ "$SYNC_RO" == "1" ]]; then
+    MODE="ro"
+    CONFIG_MODE="ro"
+    echo "pid: agent config read-only (PID_SYNC_RO=1)" >&2
+  elif [[ "$SYNC_RO" == "0" ]]; then
+    MODE="rw"
+    CONFIG_MODE="rw"
+    echo "pid: agent config read-write (PID_SYNC_RO=0)" >&2
+  elif [[ -d "$HOST_AGENT_DIR" && "$(cd "$DIR" && pwd -P)" == "$(cd "$HOST_AGENT_DIR" && pwd -P)" ]]; then
+    MODE="rw"
+    CONFIG_MODE="rw"
+    echo "pid: agent config read-write (agent repo)" >&2
+  else
+    MODE="ro"
+    CONFIG_MODE="rw"
+    echo "pid: agent config read-only except config/ (set PID_SYNC_RO=0 to allow writes)" >&2
+  fi
   for p in ${PID_SYNC_PATHS:-mcp.json SYSTEM.md APPEND_SYSTEM.md AGENTS.md AGENTS.override.md config skills extensions prompts themes keybindings.json models.json}; do
     SRC="$HOST_AGENT_DIR/$p"
     # Skip missing entries (docker would create a directory on the host) and
     # empty dirs (they would shadow the volume's non-empty seeded copy).
     [[ -e "$SRC" ]] || continue
     [[ -d "$SRC" && -z "$(ls -A "$SRC")" ]] && continue
-    SYNC_MOUNT+=(-v "$SRC:/root/.pi/agent/$p:$MODE")
+    if [[ "$p" == "config" ]]; then
+      SYNC_MOUNT+=(-v "$SRC:/root/.pi/agent/$p:$CONFIG_MODE")
+    else
+      SYNC_MOUNT+=(-v "$SRC:/root/.pi/agent/$p:$MODE")
+    fi
   done
 fi
 
@@ -154,13 +183,22 @@ if [[ "${PID_CLIPBOARD:-1}" != "0" ]]; then
     echo "pid: clipboard bridge disabled: needs host node >= 24 (PID_CLIPBOARD=0 to silence)" >&2
   else
     CLIP_ROOT="$HOST_AGENT_DIR/tmp/clipboard"
-    # Runs killed before their EXIT trap (SIGKILL, crash) leave their dir behind.
-    if [[ -d "$CLIP_ROOT" ]]; then
-      find "$CLIP_ROOT" -maxdepth 1 -name 'run.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
-    fi
+    # Runs killed before their EXIT trap (SIGKILL, crash) leave their dir
+    # behind with a dead helper. A dir without helper.pid may belong to a run
+    # that is still starting, so it gets a minute before it counts as stale.
+    for RUN_DIR in "$CLIP_ROOT"/run.*; do
+      [[ -d "$RUN_DIR" ]] || continue
+      if [[ -f "$RUN_DIR/helper.pid" ]]; then
+        kill -0 "$(cat "$RUN_DIR/helper.pid" 2>/dev/null)" 2>/dev/null && continue
+      elif [[ -z "$(find "$RUN_DIR" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; then
+        continue
+      fi
+      rm -rf "$RUN_DIR" 2>/dev/null || true
+    done
     if CLIP_DIR="$(mkdir -p "$CLIP_ROOT" && mktemp -d "$CLIP_ROOT/run.XXXXXX")"; then
       node "$CLIP_BRIDGE" "$CLIP_DIR" </dev/null >"$CLIP_DIR/bridge.log" 2>&1 &
       CLIP_PID=$!
+      echo "$CLIP_PID" >"$CLIP_DIR/helper.pid"
       CLIP_ARGS=(-v "$CLIP_DIR:/run/pi-clipboard" -e "PI_CLIPBOARD_BRIDGE=/run/pi-clipboard")
     else
       echo "pid: clipboard bridge disabled: cannot create a run dir under $CLIP_ROOT" >&2
