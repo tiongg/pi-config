@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -11,10 +12,6 @@ import type { ClipboardContent } from "../extensions/lib/clipboard.types.ts";
 
 const BRIDGE_SCRIPT = fileURLToPath(new URL("../extensions/lib/clipboard-bridge.ts", import.meta.url));
 
-const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z /;
-
-const silent = () => {};
-
 function makeDir() {
   return mkdtempSync(join(tmpdir(), "pi-clipboard-"));
 }
@@ -23,13 +20,26 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function waitFor(
+  dir: string,
+  name: string,
+  extra: (names: string[]) => boolean = () => true,
+): Promise<boolean> {
+  const deadline = Date.now() + 2_000;
+  while (Date.now() < deadline) {
+    const names = readdirSync(dir);
+    if (names.includes(name) && extra(names)) return true;
+    await sleep(20);
+  }
+  return false;
+}
+
 async function roundTrip(content: ClipboardContent) {
   const dir = makeDir();
-  const log: string[] = [];
-  const server = serveClipboard(dir, async () => content, (line) => log.push(line));
+  const server = serveClipboard(dir, async () => content);
   try {
     const result = await requestClipboard(dir, { timeoutMs: 2_000 });
-    return { result, leftover: readdirSync(dir), log };
+    return { result, leftover: readdirSync(dir) };
   } finally {
     server.close();
   }
@@ -39,22 +49,16 @@ describe("clipboard bridge round trip", () => {
   for (const mimeType of ["image/png", "image/jpeg", "image/webp", "image/gif"]) {
     it(`carries ${mimeType} bytes`, async () => {
       const data = Buffer.from([0, 1, 2, 250, 255]);
-      const { result, leftover, log } = await roundTrip({ kind: "image", data, mimeType });
+      const { result, leftover } = await roundTrip({ kind: "image", data, mimeType });
       assert.deepEqual(result, { kind: "image", data, mimeType });
       assert.deepEqual(leftover, []);
-      assert.equal(log.length, 1);
-      assert.match(log[0], ISO_TIMESTAMP);
-      assert.ok(log[0].endsWith(` image ${mimeType}`));
     });
   }
 
   it("carries empty", async () => {
-    const { result, leftover, log } = await roundTrip({ kind: "empty" });
+    const { result, leftover } = await roundTrip({ kind: "empty" });
     assert.deepEqual(result, { kind: "empty" });
     assert.deepEqual(leftover, []);
-    assert.equal(log.length, 1);
-    assert.match(log[0], ISO_TIMESTAMP);
-    assert.ok(log[0].endsWith(" empty"));
   });
 
   it("carries unavailable with its reason", async () => {
@@ -70,8 +74,7 @@ describe("clipboard bridge round trip", () => {
       dir,
       async () => {
         throw new Error("boom");
-      },
-      silent,
+      }
     );
     try {
       assert.deepEqual(await requestClipboard(dir, { timeoutMs: 2_000 }), {
@@ -85,14 +88,50 @@ describe("clipboard bridge round trip", () => {
 
   it("answers a request that was already waiting when the server started", async () => {
     const dir = makeDir();
-    writeFileSync(join(dir, "req-early"), "");
-    const server = serveClipboard(dir, async () => ({ kind: "empty" }), silent);
+    const id = randomUUID();
+    writeFileSync(join(dir, `req-${id}`), "");
+    const server = serveClipboard(dir, async () => ({ kind: "empty" }));
     try {
-      const deadline = Date.now() + 2_000;
-      while (!readdirSync(dir).includes("res-early.empty") && Date.now() < deadline) {
-        await sleep(20);
+      assert.ok(await waitFor(dir, `res-${id}.empty`));
+      assert.deepEqual(readdirSync(dir), [`res-${id}.empty`]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("never writes through a symlink planted in the bridge dir", async () => {
+    const dir = makeDir();
+    const victimDir = makeDir();
+    const victims = [join(victimDir, "tmp-target"), join(victimDir, "res-target")];
+    for (const victim of victims) writeFileSync(victim, "host data");
+    const id = randomUUID();
+    symlinkSync(victims[0], join(dir, `.res-${id}.empty.tmp`));
+    symlinkSync(victims[1], join(dir, `res-${id}.empty`));
+    writeFileSync(join(dir, `req-${id}`), "");
+    const server = serveClipboard(dir, async () => ({ kind: "empty" }));
+    try {
+      assert.ok(await waitFor(dir, `res-${id}.empty`, (names) => !names.includes(`req-${id}`)));
+      for (const victim of victims) assert.equal(readFileSync(victim, "utf8"), "host data");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("ignores requests whose id is not a UUID", async () => {
+    const dir = makeDir();
+    let reads = 0;
+    writeFileSync(join(dir, "req-x"), "");
+    const server = serveClipboard(
+      dir,
+      async () => {
+        reads++;
+        return { kind: "empty" };
       }
-      assert.deepEqual(readdirSync(dir), ["res-early.empty"]);
+    );
+    try {
+      await sleep(600);
+      assert.equal(reads, 0);
+      assert.deepEqual(readdirSync(dir), ["req-x"]);
     } finally {
       server.close();
     }
@@ -103,8 +142,7 @@ describe("clipboard bridge round trip", () => {
     let reads = 0;
     const server = serveClipboard(
       dir,
-      async () => ({ kind: "unavailable", reason: String(++reads) }),
-      silent,
+      async () => ({ kind: "unavailable", reason: String(++reads) })
     );
     try {
       const results = await Promise.all([
@@ -130,7 +168,6 @@ describe("requestClipboard", () => {
 
   it("leaves no orphan response when the server answers after the client gave up", async () => {
     const dir = makeDir();
-    const log: string[] = [];
     let reads = 0;
     const server = serveClipboard(
       dir,
@@ -139,7 +176,6 @@ describe("requestClipboard", () => {
         await sleep(300);
         return { kind: "empty" };
       },
-      (line) => log.push(line),
     );
     try {
       const result = await requestClipboard(dir, { timeoutMs: 100, pollMs: 20 });
@@ -147,7 +183,6 @@ describe("requestClipboard", () => {
       await sleep(500);
       assert.equal(reads, 1);
       assert.deepEqual(readdirSync(dir), []);
-      assert.deepEqual(log, []);
     } finally {
       server.close();
     }
@@ -163,11 +198,9 @@ describe("clipboard-bridge.ts CLI", () => {
   it("serves under plain node and exits cleanly on SIGTERM", async () => {
     const dir = makeDir();
     const child = spawn(process.execPath, [BRIDGE_SCRIPT, dir], {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "pipe"],
     });
-    let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     try {
       const result = await requestClipboard(dir, { timeoutMs: 5_000 });
@@ -182,7 +215,6 @@ describe("clipboard-bridge.ts CLI", () => {
     const [code, signal] = await once(child, "exit");
     assert.equal(signal, null);
     assert.equal(code, 0);
-    assert.match(stdout, ISO_TIMESTAMP);
   });
 
   it("exits with usage when no dir is given", async () => {

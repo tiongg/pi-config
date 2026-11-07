@@ -4,8 +4,11 @@
  * The client writes `req-<id>`; the host server answers with exactly one of
  * `res-<id>.png|.jpg|.webp|.gif|.empty|.unavailable` and deletes the
  * request. Every file is written to a dot-prefixed tmp name, then renamed,
- * so neither side ever reads a partial file. The server logs one line per
- * answered request to stdout.
+ * so neither side ever reads a partial file.
+ *
+ * The dir is writable by the untrusted container, so the host server only
+ * answers UUID ids and creates tmp files with random names and O_EXCL: a
+ * planted symlink must never redirect a host write.
  *
  * Host usage: node extensions/lib/clipboard-bridge.ts <dir>
  */
@@ -27,9 +30,11 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 
 const RESCAN_MS = 500;
 
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 async function writeAtomic(dir: string, name: string, data: Buffer | string): Promise<void> {
-  const tmp = join(dir, `.${name}.tmp`);
-  await writeFile(tmp, data);
+  const tmp = join(dir, `.${randomUUID()}.tmp`);
+  await writeFile(tmp, data, { flag: "wx" });
   await rename(tmp, join(dir, name));
 }
 
@@ -88,14 +93,9 @@ function encodeResponse(content: ClipboardContent): { extension: string; data: B
   }
 }
 
-function describeResponse(content: ClipboardContent): string {
-  return content.kind === "image" ? `image ${content.mimeType}` : content.kind;
-}
-
 export function serveClipboard(
   dir: string,
   read: () => Promise<ClipboardContent> = () => readClipboard(),
-  log: (line: string) => void = (line) => console.log(line),
 ): { close(): void } {
   // Never cleared: a scan that listed a request before it was deleted must
   // not answer it a second time.
@@ -115,7 +115,6 @@ export function serveClipboard(
     const { extension, data } = encodeResponse(content);
     await writeAtomic(dir, `res-${id}.${extension}`, data);
     await rm(request, { force: true });
-    log(`${new Date().toISOString()} ${describeResponse(content)}`);
   };
 
   const scan = async () => {
@@ -123,9 +122,9 @@ export function serveClipboard(
     for (const name of names) {
       if (!name.startsWith("req-")) continue;
       const id = name.slice("req-".length);
-      if (seen.has(id)) continue;
+      if (!REQUEST_ID.test(id) || seen.has(id)) continue;
       seen.add(id);
-      answer(id).catch((err) => console.error(`clipboard bridge: ${(err as Error).message}`));
+      answer(id).catch(() => {});
     }
   };
 

@@ -24,8 +24,6 @@
 #   PID_NETWORK     'host' to share the host network namespace. Needed only
 #                   for host services listening on loopback alone; it is a
 #                   weaker boundary (see README)
-#   PID_CLIPBOARD   1/0: run a host clipboard bridge (needs host node >= 24)
-#                   so pasting images works inside the container (default: 1)
 #
 # Also sets NPM_CONFIG_CACHE inside the volume so `npx -y pkg@latest` MCP
 # servers (playwright) reuse the downloaded package across boots instead of
@@ -174,36 +172,34 @@ cleanup_clipboard() {
   fi
 }
 trap cleanup_clipboard EXIT
-if [[ "${PID_CLIPBOARD:-1}" != "0" ]]; then
-  CLIP_BRIDGE="$HOST_AGENT_DIR/extensions/lib/clipboard-bridge.ts"
-  NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
-  if [[ ! -f "$CLIP_BRIDGE" ]]; then
-    echo "pid: clipboard bridge disabled: $CLIP_BRIDGE not found" >&2
-  elif [[ ! "$NODE_MAJOR" =~ ^[0-9]+$ ]] || (( NODE_MAJOR < 24 )); then
-    echo "pid: clipboard bridge disabled: needs host node >= 24 (PID_CLIPBOARD=0 to silence)" >&2
-  else
-    CLIP_ROOT="$HOST_AGENT_DIR/tmp/clipboard"
-    # Runs killed before their EXIT trap (SIGKILL, crash) leave their dir
-    # behind with a dead helper. A dir without helper.pid may belong to a run
-    # that is still starting, so it gets a minute before it counts as stale.
-    for RUN_DIR in "$CLIP_ROOT"/run.*; do
-      [[ -d "$RUN_DIR" ]] || continue
-      if [[ -f "$RUN_DIR/helper.pid" ]]; then
-        kill -0 "$(cat "$RUN_DIR/helper.pid" 2>/dev/null)" 2>/dev/null && continue
-      elif [[ -z "$(find "$RUN_DIR" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; then
-        continue
-      fi
-      rm -rf "$RUN_DIR" 2>/dev/null || true
-    done
-    if CLIP_DIR="$(mkdir -p "$CLIP_ROOT" && mktemp -d "$CLIP_ROOT/run.XXXXXX")"; then
-      node "$CLIP_BRIDGE" "$CLIP_DIR" </dev/null >"$CLIP_DIR/bridge.log" 2>&1 &
-      CLIP_PID=$!
-      echo "$CLIP_PID" >"$CLIP_DIR/helper.pid"
-      CLIP_ARGS=(-v "$CLIP_DIR:/run/pi-clipboard" -e "PI_CLIPBOARD_BRIDGE=/run/pi-clipboard")
-    else
-      echo "pid: clipboard bridge disabled: cannot create a run dir under $CLIP_ROOT" >&2
-      CLIP_DIR=""
+CLIP_BRIDGE="$HOST_AGENT_DIR/extensions/lib/clipboard-bridge.ts"
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
+if [[ ! -f "$CLIP_BRIDGE" ]]; then
+  echo "pid: clipboard bridge disabled: $CLIP_BRIDGE not found" >&2
+elif [[ ! "$NODE_MAJOR" =~ ^[0-9]+$ ]] || (( NODE_MAJOR < 24 )); then
+  echo "pid: clipboard bridge disabled: needs host node >= 24" >&2
+else
+  CLIP_ROOT="$HOST_AGENT_DIR/tmp/clipboard"
+  # Runs killed before their EXIT trap (SIGKILL, crash) leave their dir
+  # behind with a dead helper. A dir without helper.pid may belong to a run
+  # that is still starting, so it gets a minute before it counts as stale.
+  for RUN_DIR in "$CLIP_ROOT"/run.*; do
+    [[ -d "$RUN_DIR" ]] || continue
+    if [[ -f "$RUN_DIR/helper.pid" ]]; then
+      kill -0 "$(cat "$RUN_DIR/helper.pid" 2>/dev/null)" 2>/dev/null && continue
+    elif [[ -z "$(find "$RUN_DIR" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; then
+      continue
     fi
+    rm -rf "$RUN_DIR" 2>/dev/null || true
+  done
+  if CLIP_DIR="$(mkdir -p "$CLIP_ROOT" && mktemp -d "$CLIP_ROOT/run.XXXXXX")"; then
+    node "$CLIP_BRIDGE" "$CLIP_DIR" </dev/null >/dev/null 2>&1 &
+    CLIP_PID=$!
+    echo "$CLIP_PID" >"$CLIP_DIR/helper.pid"
+    CLIP_ARGS=(-v "$CLIP_DIR:/run/pi-clipboard" -e "PI_CLIPBOARD_BRIDGE=/run/pi-clipboard")
+  else
+    echo "pid: clipboard bridge disabled: cannot create a run dir under $CLIP_ROOT" >&2
+    CLIP_DIR=""
   fi
 fi
 

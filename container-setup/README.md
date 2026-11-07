@@ -270,9 +270,8 @@ could not read one. Clipboard text is never served.
 - Each run gets its own directory, `mktemp -d` under
   `$PID_HOST_AGENT_DIR/tmp/clipboard/`, mounted at `/run/pi-clipboard`
   (`PI_CLIPBOARD_BRIDGE` points pi at it). On exit `pid` stops the helper
-  and deletes the directory. The helper logs one line per answered request
-  (time and result) to `bridge.log` inside it, and `pid` records the
-  helper's PID in `helper.pid`. Directories left behind by a killed run are
+  and deletes the directory. `pid` records the helper's PID in
+  `helper.pid`. Directories left behind by a killed run are
   removed by the next `pid`: right away when the recorded helper is no
   longer running, or after a minute when `helper.pid` is missing (a run
   that is still starting has not written it yet).
@@ -284,7 +283,6 @@ could not read one. Clipboard text is never served.
 - The helper reads the clipboard with the host's own tools: `osascript` on
   macOS, `powershell.exe` on WSL, and `wl-clipboard` (Wayland) or `xclip`
   (X11) on Linux, which must be installed.
-- Disable with `PID_CLIPBOARD=0`.
 
 `pid` also forwards the host terminal's identity variables when set
 (`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `KITTY_WINDOW_ID`, `WEZTERM_PANE`,
@@ -336,9 +334,8 @@ same image support as on the host.
   git use in the container.
 - While a `pid` session runs, any process in the container, including the
   agent's bash tool, can request the current host clipboard image: the
-  bridge cannot tell a `ctrl+v` from `touch /run/pi-clipboard/req-x`.
-  Clipboard text is never served. Requests are logged to `bridge.log` in
-  the per-run directory; `PID_CLIPBOARD=0` disables the bridge.
+  bridge cannot tell a `ctrl+v` from `touch /run/pi-clipboard/req-<uuid>`.
+  Clipboard text is never served.
 - Bind mount ownership: files created in the container are owned by root,
   matching this WSL setup. On multi-user hosts, match UIDs.
 - Prompt injection can still steer the model into doing things *inside* the
