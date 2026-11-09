@@ -16,6 +16,25 @@ const bashEvent = (command: string) => ({
   input: { command },
 });
 
+const verdictCall = (verdict: string, summary: string, name = 'verdict') => ({
+  type: 'toolcall_end',
+  toolCall: {
+    type: 'toolCall',
+    id: 'v1',
+    name,
+    arguments: { verdict, summary },
+  },
+});
+
+const captureConfirm = (ctx: any, answer = false) => {
+  const questions: string[] = [];
+  ctx.ui.confirm = async (question: string) => {
+    questions.push(question);
+    return answer;
+  };
+  return questions;
+};
+
 describe('fastPathAllow', () => {
   it('allows simple read-only commands', () => {
     assert.equal(fastPathAllow('ls -la'), true);
@@ -74,7 +93,7 @@ describe('tool_call handler', () => {
   it('runs classifier-allowed commands and caches the verdict', async () => {
     const { pi, dispatch } = createPiStub();
     ext(pi);
-    const ctx = ctxWithStream([textDelta('ALLOW')]);
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Installs deps.')]);
     const command = 'npm install --unique-cache-probe-1';
     const [first] = await dispatch('tool_call', bashEvent(command), ctx);
     assert.equal(first, undefined);
@@ -83,51 +102,200 @@ describe('tool_call handler', () => {
     assert.equal(ctx.calls(), 1);
   });
 
-  it('blocks when the user declines an ASK verdict', async () => {
+  it('denies without asking and caches the denial', async () => {
     const { pi, dispatch } = createPiStub();
     ext(pi);
-    const ctx = ctxWithStream([textDelta('ASK')]);
-    const [verdict] = await dispatch(
-      'tool_call',
-      bashEvent('rm -rf /tmp/scratch-probe-2'),
-      ctx,
-    );
+    const ctx = ctxWithStream([
+      verdictCall('DENY', 'Publishes the package to npm.'),
+    ]);
+    const questions = captureConfirm(ctx, true);
+    const command = 'npm publish --unique-cache-probe-3';
+    for (let i = 0; i < 2; i++) {
+      const [verdict] = await dispatch('tool_call', bashEvent(command), ctx);
+      assert.equal(verdict.block, true);
+      assert.match(
+        verdict.reason,
+        /^Denied by classifier: Publishes the package to npm\.\nDo not retry or work around this/,
+      );
+    }
+    assert.equal(ctx.calls(), 1);
+    assert.deepEqual(questions, []);
+  });
+
+  it('asks with the summary when the classifier says ASK', async () => {
+    const { pi, dispatch } = createPiStub();
+    ext(pi);
+    const ctx = ctxWithStream([verdictCall('ASK', 'Deletes /tmp/scratch.')]);
+    const questions = captureConfirm(ctx);
+    const command = 'rm -rf /tmp/scratch-probe-2';
+    const [verdict] = await dispatch('tool_call', bashEvent(command), ctx);
     assert.equal(verdict.block, true);
     assert.match(verdict.reason, /not approved/);
+    assert.deepEqual(questions, [
+      `Classifier asked for approval. Approve?\nDeletes /tmp/scratch.\n  $ ${command}`,
+    ]);
+  });
+
+  it('asks without a summary when the classifier is unavailable', async () => {
+    const { pi, dispatch } = createPiStub();
+    ext(pi);
+    const ctx = ctxWithStream([
+      { type: 'error', error: { errorMessage: 'rate limit exceeded' } },
+    ]);
+    const questions = captureConfirm(ctx, true);
+    const command = 'curl https://example.com/probe-4';
+    const [verdict] = await dispatch('tool_call', bashEvent(command), ctx);
+    assert.equal(verdict, undefined);
+    assert.deepEqual(questions, [
+      `Classifier unavailable (rate limit exceeded). Approve?\n  $ ${command}`,
+    ]);
   });
 });
 
 describe('classify', () => {
-  it('returns ALLOW for an ALLOW verdict', async () => {
-    const ctx = ctxWithStream([textDelta('ALLOW')]);
-    assert.equal(await classify(ctx, 'cargo build'), 'ALLOW');
+  it('returns the verdict and summary from the tool call', async () => {
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Builds the project.')]);
+    assert.deepEqual(await classify(ctx, 'cargo build'), {
+      kind: 'ALLOW',
+      summary: 'Builds the project.',
+    });
   });
 
-  it('only matches ALLOW at the start of the reply', async () => {
-    const ctx = ctxWithStream([textDelta('DISALLOW')]);
-    assert.equal(await classify(ctx, 'x'), 'ASK');
+  it('collapses the summary to one capped line', async () => {
+    const ctx = ctxWithStream([verdictCall('ASK', `a\nb ${'x'.repeat(300)}`)]);
+    const result: any = await classify(ctx, 'x');
+    assert.equal(result.summary.length, 200);
+    assert.match(result.summary, /^a b x+\.\.\.$/);
   });
 
-  it('fails safe to ASK on stream errors', async () => {
+  it('forces the verdict tool with reasoning off', async () => {
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Builds.')]);
+    await classify(ctx, 'cargo build');
+    assert.deepEqual(ctx.options[0].toolChoice, {
+      type: 'tool',
+      name: 'verdict',
+    });
+    assert.equal(ctx.options[0].reasoning, undefined);
+    assert.equal(ctx.options[0].signal.aborted, true);
+  });
+
+  it('uses the OpenAI tool choice for openai-completions models', async () => {
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Builds.')]);
+    ctx.modelRegistry.find = (provider: string, id: string) => ({
+      provider,
+      id,
+      api: 'openai-completions',
+    });
+    await classify(ctx, 'cargo build');
+    assert.deepEqual(ctx.options[0].toolChoice, {
+      type: 'function',
+      function: { name: 'verdict' },
+    });
+  });
+
+  it('reports unsupported apis as unavailable', async () => {
+    const ctx = ctxWithStream([]);
+    ctx.modelRegistry.find = (provider: string, id: string) => ({
+      provider,
+      id,
+      api: 'google-generative-ai',
+    });
+    assert.deepEqual(await classify(ctx, 'cargo build'), {
+      kind: 'UNAVAILABLE',
+      cause: 'unsupported api: google-generative-ai',
+    });
+    assert.equal(ctx.calls(), 0);
+  });
+
+  it('reports anthropic models that cannot disable thinking as unavailable', async (t) => {
+    process.env.PI_APPROVAL_PROVIDER = 'anthropic';
+    process.env.PI_APPROVAL_MODEL = 'claude-sonnet-5-5';
+    t.after(() => {
+      delete process.env.PI_APPROVAL_PROVIDER;
+      delete process.env.PI_APPROVAL_MODEL;
+    });
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Builds.')]);
+    ctx.modelRegistry.find = (provider: string, id: string) => ({
+      provider,
+      id,
+      api: 'anthropic-messages',
+      reasoning: true,
+      thinkingLevelMap: { off: null },
+    });
+    assert.deepEqual(await classify(ctx, 'cargo build'), {
+      kind: 'UNAVAILABLE',
+      cause:
+        'claude-sonnet-5-5 cannot disable thinking; use a model that can as PI_APPROVAL_MODEL',
+    });
+    assert.equal(ctx.calls(), 0);
+  });
+
+  it('still classifies openai-completions models that cannot disable thinking', async () => {
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Builds.')]);
+    ctx.modelRegistry.find = (provider: string, id: string) => ({
+      provider,
+      id,
+      api: 'openai-completions',
+      reasoning: true,
+      thinkingLevelMap: { off: null },
+    });
+    assert.equal((await classify(ctx, 'cargo build')).kind, 'ALLOW');
+    assert.equal(ctx.calls(), 1);
+  });
+
+  it('retries invalid responses and succeeds', async () => {
+    const ctx = ctxWithStream((call) =>
+      call === 0
+        ? [textDelta('ALLOW')]
+        : call === 1
+          ? [verdictCall('MAYBE', 'Builds.')]
+          : [verdictCall('ALLOW', 'Builds.')],
+    );
+    assert.equal((await classify(ctx, 'cargo build')).kind, 'ALLOW');
+    assert.equal(ctx.calls(), 3);
+  });
+
+  it('gives up after 3 invalid responses', async () => {
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Builds.', 'other_tool')]);
+    assert.deepEqual(await classify(ctx, 'cargo build'), {
+      kind: 'UNAVAILABLE',
+      cause: 'invalid response after 3 attempts',
+    });
+    assert.equal(ctx.calls(), 3);
+  });
+
+  it('does not retry stream errors', async () => {
     const ctx = ctxWithStream([
       { type: 'error', error: { errorMessage: 'boom' } },
     ]);
-    assert.equal(await classify(ctx, 'cargo build'), 'ASK');
+    assert.deepEqual(await classify(ctx, 'cargo build'), {
+      kind: 'UNAVAILABLE',
+      cause: 'boom',
+    });
+    assert.equal(ctx.calls(), 1);
   });
 
-  it('fails safe to ASK when the classifier model is missing', async () => {
+  it('reports a missing classifier model as unavailable', async () => {
     const ctx = ctxWithStream([]);
     ctx.modelRegistry.find = () => undefined;
-    assert.equal(await classify(ctx, 'cargo build'), 'ASK');
+    assert.deepEqual(await classify(ctx, 'cargo build'), {
+      kind: 'UNAVAILABLE',
+      cause: 'no classifier model',
+    });
   });
 
-  it('fails safe to ASK on timeout without hanging', async () => {
+  it('reports a timeout without retrying or hanging', async () => {
     const ctx = ctxWithStream('hang');
-    assert.equal(await classify(ctx, 'cargo build', 25), 'ASK');
+    assert.deepEqual(await classify(ctx, 'cargo build', 25), {
+      kind: 'UNAVAILABLE',
+      cause: 'timeout',
+    });
+    assert.equal(ctx.calls(), 1);
+    assert.equal(ctx.options[0].signal.aborted, true);
   });
 
   it("uses the active provider's fast tier by default", async () => {
-    const ctx = ctxWithStream([textDelta('ALLOW')]);
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Builds.')]);
     ctx.model = { provider: 'zai', id: 'glm-5.3' };
     await classify(ctx, 'cargo build');
     assert.deepEqual(ctx.finds, ['zai/glm-5.3-flash']);
@@ -140,7 +308,7 @@ describe('classify', () => {
       delete process.env.PI_APPROVAL_PROVIDER;
       delete process.env.PI_APPROVAL_MODEL;
     });
-    const ctx = ctxWithStream([textDelta('ALLOW')]);
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Builds.')]);
     ctx.model = { provider: 'anthropic', id: 'claude-opus-5-5' };
     await classify(ctx, 'cargo build');
     assert.deepEqual(ctx.finds, ['zai/glm-custom']);
@@ -151,7 +319,7 @@ describe('classify', () => {
     t.after(() => {
       delete process.env.PI_APPROVAL_PROVIDER;
     });
-    const ctx = ctxWithStream([textDelta('ALLOW')]);
+    const ctx = ctxWithStream([verdictCall('ALLOW', 'Builds.')]);
     ctx.model = { provider: 'anthropic', id: 'claude-opus-5-5' };
     await classify(ctx, 'cargo build');
     assert.deepEqual(ctx.finds, ['anthropic/claude-haiku-5-5']);

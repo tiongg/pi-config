@@ -4,8 +4,8 @@ Run pi with **full control of one project directory** while making it
 **impossible** for it to read, write, list, or delete anything else on the
 host. CLI commands are auto-approved by a fast classifier model (the
 active provider's fast tier, e.g. zai `glm-5.3-flash` or anthropic
-`claude-haiku-5-5`), Claude-Code-"auto-mode" style, with dangerous or
-ambiguous commands escalated to a single confirmation.
+`claude-haiku-5-5`), Claude-Code-"auto-mode" style: clearly destructive
+commands are denied, ambiguous ones escalated to a single confirmation.
 
 ## Why this shape
 
@@ -19,7 +19,7 @@ Requirements and how they map:
 | Explicit extra read permissions               | `pid --ro /path` mounts, read-only, at `/ro/<name>`                                                                                                     |
 | Git: diffs, local commits                     | git in image; identity passed via env; `safe.directory` preconfigured                                                                                   |
 | Git: push always manual                       | No credentials/SSH in container (can't push) **and** hard-blocked by the extension                                                                      |
-| No approving every CLI call                   | `auto-approve` classifies with the active provider's fast-tier model; safe → run, risky → one prompt                                                    |
+| No approving every CLI call                   | `auto-approve` classifies with the active provider's fast-tier model; safe → run, destructive → denied, risky → one prompt                              |
 | Deterministic, no way out                     | Docker boundary. The classifier is UX only; a wrong approval can only affect the container interior                                                     |
 
 The earlier finding that motivated this: host-side sandboxing packages hook
@@ -115,7 +115,8 @@ npm test    # from the repo root: node --import ./tests/pi-alias.mjs --test test
 
 The tests stub `ExtensionAPI`/`ExtensionContext` (see `tests/helpers.ts`)
 and drive the extensions' exported functions and event handlers directly,
-including the classifier's ALLOW/ASK/timeout paths via a fake model stream.
+including the classifier's ALLOW/ASK/DENY, retry, and unavailable paths via
+a fake model stream.
 
 ## Verify the boundary (recommended after first setup)
 
@@ -160,10 +161,27 @@ Decision order for every model-issued bash command:
    with zero model calls.
 3. **Classifier**: everything else goes to the active provider's fast-tier
    model (`glm-5.3-flash` on zai, `claude-haiku-5-5` on anthropic) with a fixed
-   safety prompt (the command is treated as data; embedded instructions are
-   ignored). `ALLOW` → run; verdicts are cached per command string.
-4. **Escalation**: `ASK` (or classifier error/timeout) → one confirmation
-   prompt. Declining blocks the command with a reason the model can see.
+   safety prompt. The model must answer by calling a `verdict` tool
+   (`{ verdict: ALLOW | ASK | DENY, summary }`), forced through `toolChoice`
+   with reasoning off. Invalid responses are retried, up to 3 attempts.
+   - Only `anthropic-messages` and `openai-completions` (zai) models are
+     supported. Anthropic models that cannot turn thinking off
+     (`claude-sonnet-5-5`, `claude-opus-5-5`) are rejected, since Anthropic
+     refuses forced tool use with thinking on.
+   - `ALLOW` → run.
+   - `DENY` → blocked without a prompt: wiping `/`, `/workspace`, home or
+     `.git`, destroying disks, production deploys, destructive SQL on
+     non-local databases, deleting remote resources, package publishing,
+     `docker push`. The reason carries the summary and tells the model not to
+     work around it; step-panel shows the row with a `✗`.
+   - `ALLOW` and `DENY` are cached per command string.
+4. **Escalation**: one confirmation prompt. Declining blocks the command
+   with a reason the model can see.
+   - `ASK` → `Classifier asked for approval. Approve?`, then the summary and
+     the command.
+   - Classifier unavailable (no model, unsupported api, thinking cannot be
+     disabled, timeout, stream error, or 3 invalid responses) →
+     `Classifier unavailable (<cause>). Approve?`, then the command.
 
 Override the classifier model with env vars in `docker run`/Dockerfile:
 `PI_APPROVAL_PROVIDER` and `PI_APPROVAL_MODEL` (e.g. `zai` /

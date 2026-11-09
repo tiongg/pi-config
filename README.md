@@ -46,12 +46,12 @@ See [container-setup/README.md](container-setup/README.md). Run `npm install` be
 1. Create `extensions/my-ext/index.ts`:
 
    ```ts
-   import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+   import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
    export default function (pi: ExtensionAPI) {
-     pi.registerCommand("hello", {
-       description: "Say hello",
-       handler: async (_args, ctx) => ctx.ui.notify("Hello!", "info"),
+     pi.registerCommand('hello', {
+       description: 'Say hello',
+       handler: async (_args, ctx) => ctx.ui.notify('Hello!', 'info'),
      });
    }
    ```

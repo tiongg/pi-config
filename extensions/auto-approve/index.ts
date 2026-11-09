@@ -1,7 +1,8 @@
 /**
- * Auto-approves bash tool calls a fast-tier classifier deems safe; anything
- * else asks the user once. Not a security boundary: the Docker container is,
- * so a wrong approval can only damage the container.
+ * Auto-approves bash tool calls a fast-tier classifier deems safe, denies
+ * clearly destructive ones, and asks the user about the rest. Not a security
+ * boundary: the Docker container is, so a wrong approval can only damage the
+ * container.
  *
  * Override the classifier with PI_APPROVAL_PROVIDER + PI_APPROVAL_MODEL
  * (both required, otherwise the fast tier is used).
@@ -9,10 +10,19 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { resolveModel } from '../lib/model-tiers.ts';
 import { askUser } from '../lib/remote-ask.ts';
-import { CLASSIFIER_PROMPT } from './prompt.ts';
+import {
+  CLASSIFIER_PROMPT,
+  VERDICT_TOOL,
+  VERDICT_TOOL_NAME,
+  VERDICTS,
+} from './prompt.ts';
+import { SAFE_COMMANDS, SAFE_GIT_SUBCOMMANDS } from './safe-commands.ts';
 
 const CLASSIFIER_TIMEOUT_MS = 20_000;
 const CLASSIFIER_MAX_TOKENS = 2048;
+const CLASSIFIER_ATTEMPTS = 3;
+const SUMMARY_MAX_LEN = 200;
+const CAUSE_MAX_LEN = 120;
 
 const HARD_BLOCKS: { test: RegExp; reason: string }[] = [
   {
@@ -27,86 +37,24 @@ const HARD_BLOCKS: { test: RegExp; reason: string }[] = [
 
 const SHELL_METACHARS = /[;&|<>`$()\n\r]/;
 
-/** No "env": it dumps the whole environment, including `docker run -e` values. */
-const SAFE_COMMANDS = new Set([
-  'ls',
-  'pwd',
-  'cat',
-  'head',
-  'tail',
-  'wc',
-  'file',
-  'stat',
-  'du',
-  'df',
-  'echo',
-  'printf',
-  'which',
-  'whoami',
-  'id',
-  'date',
-  'uname',
-  'true',
-  'false',
-  'sort',
-  'uniq',
-  'diff',
-  'tree',
-  'rg',
-  'grep',
-  'find',
-  'sleep',
-  'basename',
-  'dirname',
-  'realpath',
-  'md5sum',
-  'sha256sum',
-]);
+// streamSimple's toolChoice is typed "auto" | "none", but adapters forward it
+// verbatim, so a provider-specific object forces the verdict tool call.
+const TOOL_CHOICE_BY_API: Record<string, unknown> = {
+  'anthropic-messages': { type: 'tool', name: VERDICT_TOOL_NAME },
+  'openai-completions': {
+    type: 'function',
+    function: { name: VERDICT_TOOL_NAME },
+  },
+};
 
-/** Includes history-changing ops: the user granted full control over the git-backed project. `push` is in HARD_BLOCKS and must never appear here. */
-const SAFE_GIT_SUBCOMMANDS = new Set([
-  'status',
-  'diff',
-  'log',
-  'show',
-  'blame',
-  'remote',
-  'tag',
-  'describe',
-  'rev-parse',
-  'shortlog',
-  'ls-files',
-  'merge-base',
-  'reflog',
-  'grep',
-  'cat-file',
-  'worktree',
-  'add',
-  'restore',
-  'checkout',
-  'switch',
-  'commit',
-  'branch',
-  'merge',
-  'rebase',
-  'cherry-pick',
-  'revert',
-  'reset',
-  'rm',
-  'stash',
-  'init',
-  'fetch',
-  'pull',
-  'clone',
-  'format-patch',
-  'range-diff',
-  'config',
-  'apply',
-  'am',
-  'clean',
-]);
+type Verdict = (typeof VERDICTS)[number];
 
-const cache = new Map<string, boolean>();
+export type Classification =
+  { kind: Verdict; summary: string } | { kind: 'UNAVAILABLE'; cause: string };
+
+const VERDICT_SET = new Set<string>(VERDICTS);
+
+const cache = new Map<string, Classification>();
 
 export function fastPathAllow(cmd: string): boolean {
   if (SHELL_METACHARS.test(cmd)) return false;
@@ -135,58 +83,131 @@ function classifierModel(ctx: any) {
   return resolveModel(ctx, 'fast');
 }
 
+function oneLine(text: string, max: number): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > max ? line.slice(0, max - 3) + '...' : line;
+}
+
+function parseVerdict(args: any): Classification | undefined {
+  const verdict = String(args?.verdict ?? '').toUpperCase();
+  const summary = typeof args?.summary === 'string' ? args.summary : '';
+  if (!VERDICT_SET.has(verdict) || !summary.trim()) return undefined;
+  return {
+    kind: verdict as Verdict,
+    summary: oneLine(summary, SUMMARY_MAX_LEN),
+  };
+}
+
+/** Resolves undefined on an invalid response; throws on stream errors and timeouts. */
+async function requestVerdict(
+  ctx: any,
+  model: any,
+  toolChoice: unknown,
+  command: string,
+  timeoutMs: number,
+): Promise<Classification | undefined> {
+  const shown =
+    command.length > 2000 ? command.slice(0, 2000) + '\n[truncated]' : command;
+  const context = {
+    messages: [
+      {
+        role: 'system',
+        content: CLASSIFIER_PROMPT,
+        toolsAdded: [VERDICT_TOOL],
+        timestamp: Date.now(),
+      },
+      { role: 'user', content: shown, timestamp: Date.now() },
+    ],
+  };
+
+  // Aborted on timeout and once a verdict is in, so the provider stops
+  // generating instead of streaming into a request nobody reads.
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const readStream = async () => {
+    // Reasoning stays off: Anthropic rejects forced tool use with thinking.
+    const stream = ctx.modelRegistry.streamSimple(model, context, {
+      maxTokens: CLASSIFIER_MAX_TOKENS,
+      toolChoice,
+      signal,
+    });
+    for await (const ev of stream) {
+      if (signal.aborted) break; // race lost: stop consuming the stream
+      if (ev.type === 'toolcall_end') {
+        if (ev.toolCall?.name !== VERDICT_TOOL_NAME) return undefined;
+        return parseVerdict(ev.toolCall.arguments);
+      }
+      if (ev.type === 'error') {
+        throw new Error(ev.error?.errorMessage ?? 'classifier stream error');
+      }
+    }
+    return undefined;
+  };
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('timeout'));
+      controller.abort();
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([readStream(), timeout]);
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
 export async function classify(
   ctx: any,
   command: string,
   timeoutMs: number = CLASSIFIER_TIMEOUT_MS,
-): Promise<'ALLOW' | 'ASK'> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const model = classifierModel(ctx);
-    if (!model) return 'ASK';
+): Promise<Classification> {
+  const unavailable = (cause: string): Classification => ({
+    kind: 'UNAVAILABLE',
+    cause: oneLine(cause, CAUSE_MAX_LEN),
+  });
 
-    const shown =
-      command.length > 2000
-        ? command.slice(0, 2000) + '\n[truncated]'
-        : command;
-    const context = {
-      messages: [
-        { role: 'system', content: CLASSIFIER_PROMPT, timestamp: Date.now() },
-        { role: 'user', content: shown, timestamp: Date.now() },
-      ],
-    };
-
-    let text = '';
-    let timedOut = false;
-    const readStream = async () => {
-      const stream = ctx.modelRegistry.streamSimple(model, context, {
-        maxTokens: CLASSIFIER_MAX_TOKENS,
-        reasoning: 'low',
-      });
-      for await (const ev of stream) {
-        if (timedOut) break; // race lost: stop consuming the stream
-        if (ev.type === 'text_delta') {
-          text += ev.delta;
-          if (text.length >= 64) break;
-        } else if (ev.type === 'error') {
-          throw new Error(ev.error?.errorMessage ?? 'classifier stream error');
-        }
-      }
-    };
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        timedOut = true;
-        reject(new Error('classifier timeout'));
-      }, timeoutMs);
-    });
-    await Promise.race([readStream(), timeout]);
-
-    return /^\s*ALLOW\b/i.test(text) ? 'ALLOW' : 'ASK';
-  } catch {
-    return 'ASK';
-  } finally {
-    clearTimeout(timer);
+  const model = classifierModel(ctx);
+  if (!model) return unavailable('no classifier model');
+  const toolChoice = TOOL_CHOICE_BY_API[model.api];
+  if (!toolChoice) return unavailable(`unsupported api: ${model.api}`);
+  // The Anthropic adapter only sends `thinking: disabled` when the model can
+  // turn it off; otherwise adaptive thinking applies and the forced tool
+  // choice is rejected. The z.ai adapter always disables it, so GLM is fine.
+  if (
+    model.api === 'anthropic-messages' &&
+    model.reasoning &&
+    model.thinkingLevelMap?.off === null
+  ) {
+    return unavailable(
+      `${model.id} cannot disable thinking; use a model that can as PI_APPROVAL_MODEL`,
+    );
   }
+
+  for (let attempt = 0; attempt < CLASSIFIER_ATTEMPTS; attempt++) {
+    try {
+      const result = await requestVerdict(
+        ctx,
+        model,
+        toolChoice,
+        command,
+        timeoutMs,
+      );
+      if (result) return result;
+    } catch (err) {
+      return unavailable(err instanceof Error ? err.message : String(err));
+    }
+  }
+  return unavailable(`invalid response after ${CLASSIFIER_ATTEMPTS} attempts`);
+}
+
+function approvalQuestion(result: Classification, command: string): string {
+  const lines =
+    result.kind === 'UNAVAILABLE'
+      ? [`Classifier unavailable (${result.cause}). Approve?`]
+      : ['Classifier asked for approval. Approve?', result.summary];
+  return [...lines, `  $ ${command}`].join('\n');
 }
 
 export default function (pi: ExtensionAPI) {
@@ -209,19 +230,26 @@ export default function (pi: ExtensionAPI) {
 
     if (fastPathAllow(command)) return;
 
-    if (cache.get(command) === true) return;
-    const verdict = await classify(ctx, command);
-    if (verdict === 'ALLOW') {
-      if (cache.size > 500) cache.clear();
-      cache.set(command, true);
-      return;
+    let result = cache.get(command);
+    if (!result) {
+      result = await classify(ctx, command);
+      if (result.kind === 'ALLOW' || result.kind === 'DENY') {
+        if (cache.size > 500) cache.clear();
+        cache.set(command, result);
+      }
     }
 
-    const ok = await askUser(
-      ctx,
-      `Classifier flagged this command (or the classifier was unavailable):\n\n  $ ${command}\n\nRun it anyway?`,
-      { detail: event.toolName },
-    );
+    if (result.kind === 'ALLOW') return;
+    if (result.kind === 'DENY') {
+      return {
+        block: true,
+        reason: `Denied by classifier: ${result.summary}\nDo not retry or work around this; tell the user if it is needed.`,
+      };
+    }
+
+    const ok = await askUser(ctx, approvalQuestion(result, command), {
+      detail: event.toolName,
+    });
     if (ok) return;
     return { block: true, reason: `Command was not approved: ${command}` };
   });

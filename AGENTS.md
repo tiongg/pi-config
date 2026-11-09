@@ -15,6 +15,7 @@
 
 ## Style guide
 
-- Prefer `type` over `interfaces`
+- Prefer `type` over `interfaces`.
 - Put shared utility files in the `extensions/lib` directory, imported by relative path (`../lib/...`). It is a plain folder, not a package.
 - Split files into logical seperatations whenever possible. For instance, a file for types like `telegram.types.ts`, or a file for http calls like `zai.service.ts`.
+- Always run the formatter (`npx prettier -w <file_name>`) after you are done with edits.

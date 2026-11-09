@@ -35,26 +35,35 @@ export function createPiStub() {
 /** Passthrough theme: rendered strings stay plain text, widths stay exact. */
 export const plainTheme: any = { fg: (_color: string, text: string) => text };
 
+type StreamEvents = any[] | 'hang';
+
 /**
- * modelRegistry stub whose streamSimple replays `events`; "hang" never yields.
- * find() resolves any model and records each lookup as "provider/id".
+ * modelRegistry stub whose streamSimple replays `events` (or `events(call)`
+ * per call, 0-based); "hang" never yields. find() resolves any model as an
+ * anthropic-messages model and records each lookup as "provider/id".
  */
-export function ctxWithStream(events: any[] | 'hang') {
+export function ctxWithStream(
+  events: StreamEvents | ((call: number) => StreamEvents),
+) {
   let calls = 0;
   const finds: string[] = [];
+  const options: any[] = [];
   return {
     calls: () => calls,
     finds,
+    options,
     modelRegistry: {
       find: (provider: string, id: string) => {
         finds.push(`${provider}/${id}`);
-        return { provider, id };
+        return { provider, id, api: 'anthropic-messages' };
       },
-      streamSimple: () => {
+      streamSimple: (_model: any, _context: any, opts: any) => {
+        const current = typeof events === 'function' ? events(calls) : events;
         calls++;
+        options.push(opts);
         return (async function* () {
-          if (events === 'hang') await new Promise(() => {});
-          for (const ev of events) yield ev;
+          if (current === 'hang') await new Promise(() => {});
+          for (const ev of current) yield ev;
         })();
       },
     },
