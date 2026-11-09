@@ -1,5 +1,5 @@
 {
   "defaultProvider": "anthropic",
   "defaultModel": "claude-opus-5-5",
-  "packages": ["npm:pi-subagents"]
+  "packages": ["npm:pi-subagents", "npm:pi-web-access", "npm:pi-memory"]
 }

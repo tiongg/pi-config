@@ -1,4 +1,4 @@
-export type CategoryKey = "system" | "contextFiles" | "skills" | "tools" | "messages";
+export type CategoryKey = "system" | "contextFiles" | "skills" | "memory" | "tools" | "messages";
 
 export type Item = {
   label: string;
@@ -21,5 +21,6 @@ export type Breakdown = {
   /** Message sub-buckets (user, assistant text, thinking, ...), zero entries dropped. */
   messageParts: Item[];
   contextFiles: Item[];
+  memory: Item[];
   tools: Item[];
 };

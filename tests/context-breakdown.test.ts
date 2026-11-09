@@ -53,6 +53,36 @@ describe("computeBreakdown", () => {
     );
   });
 
+  it("splits the pi-memory block into its sections", () => {
+    const header = [
+      "\n\n## Memory",
+      "(Snapshot session_start at 2025-11-09T11:45:00Z. Use memory_read.)",
+      "The following memory files have been loaded. Use the memory_write tool.",
+      "",
+      "# Memory\n\n",
+    ].join("\n");
+    const scratchpad = `## SCRATCHPAD.md (working context)\n\n${"s".repeat(80)}\n\n---\n\n`;
+    const longTerm = `## MEMORY.md (long-term)\n\n## Not a section\n${"m".repeat(400)}`;
+    const memory = `${header}${scratchpad}${longTerm}`;
+    const b = computeBreakdown(input({ systemPrompt: systemPrompt + memory }));
+    const byKey = Object.fromEntries(b.categories.map((c) => [c.key, c.tokens]));
+
+    assert.deepEqual(b.memory, [
+      { label: "MEMORY.md (long-term)", tokens: Math.ceil(longTerm.length / 4) },
+      { label: "Instructions", tokens: Math.ceil(header.length / 4) },
+      { label: "SCRATCHPAD.md (working context)", tokens: Math.ceil(scratchpad.length / 4) },
+    ]);
+    assert.equal(byKey.memory, b.memory.reduce((s, m) => s + m.tokens, 0));
+    const baseWithoutMemory = computeBreakdown(input()).categories[0]?.tokens ?? 0;
+    assert.ok(Math.abs(byKey.system - baseWithoutMemory) <= b.memory.length, "per-section rounding only");
+    assert.match(breakdownText(b), /\nMemory\n {2}MEMORY\.md \(long-term\)/);
+  });
+
+  it("ignores a plain Memory heading that pi-memory did not write", () => {
+    const b = computeBreakdown(input({ systemPrompt: `${systemPrompt}\n\n## Memory\nnotes` }));
+    assert.deepEqual(b.memory, []);
+  });
+
   it("skips context files that are not in the prompt", () => {
     const b = computeBreakdown(input({ systemPrompt: "plain" }));
     assert.deepEqual(b.contextFiles, []);

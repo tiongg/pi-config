@@ -18,6 +18,8 @@ RUN curl -fsSL https://bun.sh/install | bash \
 
 # Pinned; keep in sync with the devDependency in package.json.
 RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.5.0
+# Pi memory qmd search
+RUN npm install -g @tobilu/qmd
 
 # Enable the auto-approve extension: it is inert unless this is set, so the
 # shared agent dir can load the same file on the host without ever

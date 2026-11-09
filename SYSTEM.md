@@ -20,12 +20,13 @@ Tool schemas, including custom tools from extensions, are declared with each req
   test command (e.g. `npm test`), optionally piped to
   `tail`/`grep` to trim output. Do not bundle setup, scripts,
   background processes, or other work into the same call.
+- Never edit until the user explicitly agrees. Always clarify and present a plan for the user to sign off on.
 
 ## Style
 
 - Avoid em-dashes. Use a normal dash ('-') if needed.
 - Be clear and concise. Avoid flowery language or long prose describing a simple change.
-- When coding, avoid leaving comments everywhere. Only use comments to document tricky implementation details.
+- When coding, avoid writing redundant comments. Only use comments to document tricky implementation details.
 - Remove dead code whenever possible.
 - Never use emojis unless explicitly told to.
 - Never commit unless told to.

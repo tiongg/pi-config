@@ -17,6 +17,7 @@ const COLORS: Record<CategoryKey, ThemeColor> = {
   system: "accent",
   contextFiles: "warning",
   skills: "syntaxType",
+  memory: "syntaxString",
   tools: "syntaxFunction",
   messages: "success",
 };

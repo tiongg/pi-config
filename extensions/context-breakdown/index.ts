@@ -4,10 +4,18 @@ import { breakdownText } from "./context.text.ts";
 import { ContextBreakdownView } from "./context.view.ts";
 
 export default function contextBreakdownExtension(pi: ExtensionAPI) {
+  let lastRunPrompt: string | undefined;
+  pi.on("session_start", () => {
+    lastRunPrompt = undefined;
+  });
+  pi.on("turn_start", (_event, ctx) => {
+    lastRunPrompt = ctx.getSystemPrompt();
+  });
+
   pi.registerCommand("context", {
     description: "Show a breakdown of the current context window",
     handler: async (_args, ctx) => {
-      const breakdown = gatherBreakdown(pi, ctx);
+      const breakdown = gatherBreakdown(pi, ctx, lastRunPrompt);
       if (ctx.mode !== "tui") {
         ctx.ui.notify(breakdownText(breakdown), "info");
         return;

@@ -1,10 +1,10 @@
 import {
-  estimateTokens,
-  type BuildSystemPromptOptions,
-  type ContextUsage,
-  type ExtensionAPI,
-  type ExtensionCommandContext,
-  type ToolInfo,
+    estimateTokens,
+    type BuildSystemPromptOptions,
+    type ContextUsage,
+    type ExtensionAPI,
+    type ExtensionCommandContext,
+    type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
 import type { Breakdown, Category, Item } from "./context.types.ts";
 
@@ -24,9 +24,31 @@ export type BreakdownInput = {
 
 const SKILLS_SECTION = /<skills>\n[\s\S]*?\n<\/skills>/;
 
+const MEMORY_START = /\n\n## Memory\n(?:\(Snapshot [^\n]*\)\n)?The following memory files have been loaded\./;
+const MEMORY_SECTION =
+  /^## (?:SCRATCHPAD\.md \(working context\)|Daily log: \d{4}-\d{2}-\d{2} \((?:today|yesterday)\)|Relevant memories \(auto-retrieved\)|MEMORY\.md \(long-term\))$/gm;
+
 const charsToTokens = (chars: number) => Math.ceil(chars / 4);
 
 const byTokensDesc = (a: Item, b: Item) => b.tokens - a.tokens;
+
+const sum = (items: Item[]) => items.reduce((total, item) => total + item.tokens, 0);
+
+function memoryItems(prompt: string): Item[] {
+  const start = prompt.match(MEMORY_START)?.index;
+  if (start === undefined) return [];
+  const block = prompt.slice(start);
+  const bounds = [
+    { label: "Instructions", index: 0 },
+    ...[...block.matchAll(MEMORY_SECTION)].map((m) => ({ label: m[0].slice(3), index: m.index })),
+  ];
+  return bounds
+    .map((b, i) => ({
+      label: b.label,
+      tokens: charsToTokens((bounds[i + 1]?.index ?? block.length) - b.index),
+    }))
+    .sort(byTokensDesc);
+}
 
 function systemPromptParts(input: BreakdownInput) {
   const prompt = input.systemPrompt;
@@ -38,9 +60,9 @@ function systemPromptParts(input: BreakdownInput) {
     }
   }
   const skills = charsToTokens(prompt.match(SKILLS_SECTION)?.[0].length ?? 0);
-  const filesTotal = contextFiles.reduce((sum, f) => sum + f.tokens, 0);
-  const base = Math.max(0, charsToTokens(prompt.length) - filesTotal - skills);
-  return { base, skills, contextFiles: contextFiles.sort(byTokensDesc) };
+  const memory = memoryItems(prompt);
+  const base = Math.max(0, charsToTokens(prompt.length) - sum(contextFiles) - skills - sum(memory));
+  return { base, skills, memory, contextFiles: contextFiles.sort(byTokensDesc) };
 }
 
 function toolItems(input: BreakdownInput): Item[] {
@@ -118,8 +140,6 @@ function messageParts(messages: AgentMessage[]): Item[] {
   ].filter((item) => item.tokens > 0);
 }
 
-const sum = (items: Item[]) => items.reduce((total, item) => total + item.tokens, 0);
-
 export function computeBreakdown(input: BreakdownInput): Breakdown {
   const prompt = systemPromptParts(input);
   const tools = toolItems(input);
@@ -129,6 +149,7 @@ export function computeBreakdown(input: BreakdownInput): Breakdown {
     { key: "system", label: "System prompt", tokens: prompt.base },
     { key: "contextFiles", label: "Context files", tokens: sum(prompt.contextFiles) },
     { key: "skills", label: "Skills", tokens: prompt.skills },
+    { key: "memory", label: "Memory", tokens: sum(prompt.memory) },
     { key: "tools", label: "Tools", tokens: sum(tools) },
     { key: "messages", label: "Messages", tokens: sum(messages) },
   ];
@@ -141,13 +162,18 @@ export function computeBreakdown(input: BreakdownInput): Breakdown {
     categories,
     messageParts: messages,
     contextFiles: prompt.contextFiles,
+    memory: prompt.memory,
     tools,
   };
 }
 
-export function gatherBreakdown(pi: ExtensionAPI, ctx: ExtensionCommandContext): Breakdown {
+export function gatherBreakdown(
+  pi: ExtensionAPI,
+  ctx: ExtensionCommandContext,
+  lastRunPrompt: string | undefined,
+): Breakdown {
   return computeBreakdown({
-    systemPrompt: ctx.getSystemPrompt(),
+    systemPrompt: lastRunPrompt ?? ctx.getSystemPrompt(),
     promptOptions: ctx.getSystemPromptOptions(),
     activeTools: pi.getActiveTools(),
     allTools: pi.getAllTools(),

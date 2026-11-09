@@ -40,5 +40,6 @@ export type Section = { title: string; items: Item[] };
 export const drillDowns = (b: Breakdown): Section[] =>
   [
     { title: "Context files", items: b.contextFiles },
+    { title: "Memory", items: b.memory },
     { title: "Tools", items: b.tools },
   ].filter((section) => section.items.length > 0);
