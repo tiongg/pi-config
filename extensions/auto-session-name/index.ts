@@ -95,6 +95,7 @@ export async function generateName(
 export default function (pi: ExtensionAPI) {
   pi.on('before_agent_start', async (event, ctx) => {
     if (inFlight) return;
+    if (event.messageType !== 'user') return;
     if (!event.prompt.trim()) return;
     if (pi.getSessionName()) return;
 
