@@ -56,7 +56,7 @@ there, docker machinery stays in `container-setup/`.
   (or one `pi` run to regenerate it) before `pibuild`
 - `mcp.json`, `skills/`, `AGENTS.md`, `SYSTEM.md`, ... — regular agent-dir
   config; `pid` live-mounts these into the container (see Config sync)
-- `container-setup/Dockerfile.pi` — the sandbox image (node 24, git,
+- `container-setup/pi.Dockerfile` — the sandbox image (node 24, git,
   ripgrep, jq, ffmpeg, imagemagick, bun, pi, seeded pi home). Build context is the **repo root**.
 - `container-setup/entrypoint.sh` — image entrypoint: pre-warms the agent
   volume's package tree into the page cache, then `exec pi`. pi-subagents
@@ -69,14 +69,14 @@ there, docker machinery stays in `container-setup/`.
   re-fetching ~20MB through the ephemeral layer every start.
 - `container-setup/pibuild` — host script: rebuild the image, optionally
   re-seed the volume's extensions
-- `container-setup/Dockerfile.pi.dockerignore` — keeps the build context
+- `container-setup/pi.Dockerfile.dockerignore` — keeps the build context
   down to exactly what the Dockerfile COPYs (no auth.json, sessions, ...)
 
 ## Setup (one time)
 
 ```bash
 cd ~/.pi/agent
-docker build -t pi-sandbox -f container-setup/Dockerfile.pi .   # or run pibuild
+docker build -t pi-sandbox -f container-setup/pi.Dockerfile .   # or run pibuild
 chmod +x container-setup/pid container-setup/pibuild
 cp container-setup/pid container-setup/pibuild ~/bin/   # or anywhere on PATH
 ```
@@ -294,7 +294,7 @@ same image support as on the host.
 
 ## Updating
 
-- **pi version**: edit the pin in `Dockerfile.pi`, rebuild (`pibuild`). The named volume
+- **pi version**: edit the pin in `pi.Dockerfile`, rebuild (`pibuild`). The named volume
   keeps your login, settings, and sessions. Keep the `@earendil-works/pi-coding-agent`
   devDependency in `package.json` in sync with the same pin so tests keep resolving.
 - **Extension / settings / models**: the volume shadows the image's seeded

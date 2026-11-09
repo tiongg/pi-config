@@ -11,7 +11,7 @@
 - Keep test files in `tests/`: pi loads every top-level `.ts` under `extensions/` and every folder with an `index.ts`.
 - Extension config lives in `config/<extension>.config.json` at the agent-dir root (e.g. `config/remote.config.json`), gitignored and live-mounted into containers by `pid`. Secrets (bot tokens, api keys) go there, never in `extensions/`.
 - `auto-approve` only activates when `PI_AUTO_APPROVE=1` (set in the sandbox image), so the host loading it is inert.
-- Docker machinery stays in `container-setup/` (`Dockerfile.pi`, `pid`, `pibuild`); the image build context is the repo root.
+- Docker machinery stays in `container-setup/` (`pi.Dockerfile`, `pid`, `pibuild`); the image build context is the repo root.
 
 ## Style guide
 

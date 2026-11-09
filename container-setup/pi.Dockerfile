@@ -1,5 +1,5 @@
 # Build from the REPO ROOT, not this directory (or run `pibuild`):
-#   docker build -t pi-sandbox -f container-setup/Dockerfile.pi .
+#   docker build -t pi-sandbox -f container-setup/pi.Dockerfile .
 
 FROM node:24-bookworm-slim
 
@@ -9,7 +9,7 @@ RUN apt-get update \
       jq ffmpeg imagemagick \
  && rm -rf /var/lib/apt/lists/*
 
-# bun — project tooling (e.g. husky hooks in the ottr repo)
+# bun - project tooling
 ENV BUN_INSTALL=/root/.bun
 ENV TZ=Asia/Singapore
 RUN curl -fsSL https://bun.sh/install | bash \

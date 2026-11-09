@@ -35,7 +35,7 @@ for arg in "$@"; do
   esac
 done
 
-docker build -t "$IMAGE" -f "$DIR/Dockerfile.pi" "$ROOT"
+docker build -t "$IMAGE" -f "$DIR/pi.Dockerfile" "$ROOT"
 
 if [[ $SYNC -eq 1 ]]; then
   docker run --rm \
