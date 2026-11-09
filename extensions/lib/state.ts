@@ -4,9 +4,9 @@
  * as empty so bad state can never block startup.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 export interface StateStore {
   getItem<T>(key: string): T | null;
@@ -18,8 +18,10 @@ export interface StateStore {
 
 function load(file: string): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf-8"));
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+    const parsed = JSON.parse(readFileSync(file, 'utf-8'));
+    return parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
   } catch {
@@ -29,13 +31,13 @@ function load(file: string): Record<string, unknown> {
 
 function save(file: string, data: Record<string, unknown>): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(data, null, 2) + "\n", "utf-8");
+  writeFileSync(file, JSON.stringify(data, null, 2) + '\n', 'utf-8');
 }
 
 function logStamp(d = new Date()): string {
   return [d.getHours(), d.getMinutes(), d.getSeconds()]
-    .map((n) => String(n).padStart(2, "0"))
-    .join(":");
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':');
 }
 
 export function createStateStore(file: string): StateStore {
@@ -64,14 +66,15 @@ export function createStateStore(file: string): StateStore {
   };
 }
 
-const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+const agentDir =
+  process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
 
-export const state = createStateStore(join(agentDir, "state.json"));
+export const state = createStateStore(join(agentDir, 'state.json'));
 
 export type EventLog = {
   log(message: string): void;
   recent(count: number): string[];
-}
+};
 
 export function createEventLog(
   key: string,

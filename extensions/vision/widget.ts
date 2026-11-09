@@ -1,7 +1,12 @@
-import type { Theme } from "@earendil-works/pi-coding-agent";
-import { type Component, getCapabilities, Image, truncateToWidth } from "@earendil-works/pi-tui";
-import { describeImage, imageMarker, referencedImages } from "./attachments.ts";
-import type { PendingImage } from "./vision.types.ts";
+import type { Theme } from '@earendil-works/pi-coding-agent';
+import {
+  type Component,
+  getCapabilities,
+  Image,
+  truncateToWidth,
+} from '@earendil-works/pi-tui';
+import { describeImage, imageMarker, referencedImages } from './attachments.ts';
+import type { PendingImage } from './vision.types.ts';
 
 const THUMBNAIL_MAX_ROWS = 5;
 const THUMBNAIL_MAX_COLUMNS = 40;
@@ -18,7 +23,11 @@ export class PendingImagesWidget implements Component {
   /** Image components keep their own render cache, so each image is decoded once. */
   private readonly thumbnails = new Map<number, Image>();
 
-  constructor(getEditorText: () => string, pending: ReadonlyMap<number, PendingImage>, theme: Theme) {
+  constructor(
+    getEditorText: () => string,
+    pending: ReadonlyMap<number, PendingImage>,
+    theme: Theme,
+  ) {
     this.getEditorText = getEditorText;
     this.pending = pending;
     this.theme = theme;
@@ -33,9 +42,10 @@ export class PendingImagesWidget implements Component {
     const firstThumbnail = visible.length - MAX_THUMBNAILS;
     const lines: string[] = [];
     visible.forEach((image, i) => {
-      const row = ` ${this.theme.fg("accent", imageMarker(image.n))} ${this.theme.fg("dim", describeImage(image))}`;
+      const row = ` ${this.theme.fg('accent', imageMarker(image.n))} ${this.theme.fg('dim', describeImage(image))}`;
       lines.push(truncateToWidth(row, width));
-      if (showThumbnails && i >= firstThumbnail) lines.push(...this.thumbnail(image).render(width));
+      if (showThumbnails && i >= firstThumbnail)
+        lines.push(...this.thumbnail(image).render(width));
     });
     return lines;
   }
@@ -54,8 +64,11 @@ export class PendingImagesWidget implements Component {
       thumbnail = new Image(
         image.data,
         image.mimeType,
-        { fallbackColor: (text) => this.theme.fg("dim", text) },
-        { maxWidthCells: THUMBNAIL_MAX_COLUMNS, maxHeightCells: THUMBNAIL_MAX_ROWS },
+        { fallbackColor: (text) => this.theme.fg('dim', text) },
+        {
+          maxWidthCells: THUMBNAIL_MAX_COLUMNS,
+          maxHeightCells: THUMBNAIL_MAX_ROWS,
+        },
         dimensions,
       );
       this.thumbnails.set(image.n, thumbnail);

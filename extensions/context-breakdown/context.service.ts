@@ -5,18 +5,18 @@ import {
     type ExtensionAPI,
     type ExtensionCommandContext,
     type ToolInfo,
-} from "@earendil-works/pi-coding-agent";
-import type { Breakdown, Category, Item } from "./context.types.ts";
+} from '@earendil-works/pi-coding-agent';
+import type { Breakdown, Category, Item } from './context.types.ts';
 
 type AgentMessage = ReturnType<
-  ExtensionCommandContext["sessionManager"]["buildSessionProjection"]
->["messages"][number];
+  ExtensionCommandContext['sessionManager']['buildSessionProjection']
+>['messages'][number];
 
 export type BreakdownInput = {
   systemPrompt: string;
-  promptOptions: Pick<BuildSystemPromptOptions, "contextFiles" | "hiddenTools">;
+  promptOptions: Pick<BuildSystemPromptOptions, 'contextFiles' | 'hiddenTools'>;
   activeTools: string[];
-  allTools: Pick<ToolInfo, "name" | "description" | "parameters">[];
+  allTools: Pick<ToolInfo, 'name' | 'description' | 'parameters'>[];
   messages: AgentMessage[];
   usage: ContextUsage | undefined;
   model: { id: string; contextWindow?: number } | undefined;
@@ -24,7 +24,8 @@ export type BreakdownInput = {
 
 const SKILLS_SECTION = /<skills>\n[\s\S]*?\n<\/skills>/;
 
-const MEMORY_START = /\n\n## Memory\n(?:\(Snapshot [^\n]*\)\n)?The following memory files have been loaded\./;
+const MEMORY_START =
+  /\n\n## Memory\n(?:\(Snapshot [^\n]*\)\n)?The following memory files have been loaded\./;
 const MEMORY_SECTION =
   /^## (?:SCRATCHPAD\.md \(working context\)|Daily log: \d{4}-\d{2}-\d{2} \((?:today|yesterday)\)|Relevant memories \(auto-retrieved\)|MEMORY\.md \(long-term\))$/gm;
 
@@ -32,15 +33,19 @@ const charsToTokens = (chars: number) => Math.ceil(chars / 4);
 
 const byTokensDesc = (a: Item, b: Item) => b.tokens - a.tokens;
 
-const sum = (items: Item[]) => items.reduce((total, item) => total + item.tokens, 0);
+const sum = (items: Item[]) =>
+  items.reduce((total, item) => total + item.tokens, 0);
 
 function memoryItems(prompt: string): Item[] {
   const start = prompt.match(MEMORY_START)?.index;
   if (start === undefined) return [];
   const block = prompt.slice(start);
   const bounds = [
-    { label: "Instructions", index: 0 },
-    ...[...block.matchAll(MEMORY_SECTION)].map((m) => ({ label: m[0].slice(3), index: m.index })),
+    { label: 'Instructions', index: 0 },
+    ...[...block.matchAll(MEMORY_SECTION)].map((m) => ({
+      label: m[0].slice(3),
+      index: m.index,
+    })),
   ];
   return bounds
     .map((b, i) => ({
@@ -61,13 +66,23 @@ function systemPromptParts(input: BreakdownInput) {
   }
   const skills = charsToTokens(prompt.match(SKILLS_SECTION)?.[0].length ?? 0);
   const memory = memoryItems(prompt);
-  const base = Math.max(0, charsToTokens(prompt.length) - sum(contextFiles) - skills - sum(memory));
-  return { base, skills, memory, contextFiles: contextFiles.sort(byTokensDesc) };
+  const base = Math.max(
+    0,
+    charsToTokens(prompt.length) - sum(contextFiles) - skills - sum(memory),
+  );
+  return {
+    base,
+    skills,
+    memory,
+    contextFiles: contextFiles.sort(byTokensDesc),
+  };
 }
 
 function toolItems(input: BreakdownInput): Item[] {
   const hidden = new Set(input.promptOptions.hiddenTools ?? []);
-  const declared = new Set(input.activeTools.filter((name) => !hidden.has(name)));
+  const declared = new Set(
+    input.activeTools.filter((name) => !hidden.has(name)),
+  );
   return input.allTools
     .filter((tool) => declared.has(tool.name))
     .map((tool) => ({
@@ -94,17 +109,17 @@ function messageParts(messages: AgentMessage[]): Item[] {
 
   for (const message of messages) {
     switch (message.role) {
-      case "user":
+      case 'user':
         parts.user += estimateTokens(message);
         break;
-      case "assistant": {
+      case 'assistant': {
         let text = 0;
         let thinking = 0;
         let calls = 0;
         for (const block of message.content) {
-          if (block.type === "text") text += block.text.length;
-          else if (block.type === "thinking") thinking += block.thinking.length;
-          else if (block.type === "toolCall") {
+          if (block.type === 'text') text += block.text.length;
+          else if (block.type === 'thinking') thinking += block.thinking.length;
+          else if (block.type === 'toolCall') {
             calls += block.name.length + JSON.stringify(block.arguments).length;
           }
         }
@@ -113,30 +128,31 @@ function messageParts(messages: AgentMessage[]): Item[] {
         parts.toolCalls += charsToTokens(calls);
         break;
       }
-      case "toolResult":
+      case 'toolResult':
         parts.toolResults += estimateTokens(message);
         break;
-      case "bashExecution":
-        if (!message.excludeFromContext) parts.custom += estimateTokens(message);
+      case 'bashExecution':
+        if (!message.excludeFromContext)
+          parts.custom += estimateTokens(message);
         break;
-      case "custom":
+      case 'custom':
         parts.custom += estimateTokens(message);
         break;
-      case "branchSummary":
-      case "compactionSummary":
+      case 'branchSummary':
+      case 'compactionSummary':
         parts.summaries += estimateTokens(message);
         break;
     }
   }
 
   return [
-    { label: "User", tokens: parts.user },
-    { label: "Assistant text", tokens: parts.assistant },
-    { label: "Thinking", tokens: parts.thinking },
-    { label: "Tool calls", tokens: parts.toolCalls },
-    { label: "Tool results", tokens: parts.toolResults },
-    { label: "Custom", tokens: parts.custom },
-    { label: "Summaries", tokens: parts.summaries },
+    { label: 'User', tokens: parts.user },
+    { label: 'Assistant text', tokens: parts.assistant },
+    { label: 'Thinking', tokens: parts.thinking },
+    { label: 'Tool calls', tokens: parts.toolCalls },
+    { label: 'Tool results', tokens: parts.toolResults },
+    { label: 'Custom', tokens: parts.custom },
+    { label: 'Summaries', tokens: parts.summaries },
   ].filter((item) => item.tokens > 0);
 }
 
@@ -146,17 +162,22 @@ export function computeBreakdown(input: BreakdownInput): Breakdown {
   const messages = messageParts(input.messages);
 
   const categories: Category[] = [
-    { key: "system", label: "System prompt", tokens: prompt.base },
-    { key: "contextFiles", label: "Context files", tokens: sum(prompt.contextFiles) },
-    { key: "skills", label: "Skills", tokens: prompt.skills },
-    { key: "memory", label: "Memory", tokens: sum(prompt.memory) },
-    { key: "tools", label: "Tools", tokens: sum(tools) },
-    { key: "messages", label: "Messages", tokens: sum(messages) },
+    { key: 'system', label: 'System prompt', tokens: prompt.base },
+    {
+      key: 'contextFiles',
+      label: 'Context files',
+      tokens: sum(prompt.contextFiles),
+    },
+    { key: 'skills', label: 'Skills', tokens: prompt.skills },
+    { key: 'memory', label: 'Memory', tokens: sum(prompt.memory) },
+    { key: 'tools', label: 'Tools', tokens: sum(tools) },
+    { key: 'messages', label: 'Messages', tokens: sum(messages) },
   ];
 
   return {
     model: input.model?.id,
-    contextWindow: input.usage?.contextWindow ?? input.model?.contextWindow ?? 0,
+    contextWindow:
+      input.usage?.contextWindow ?? input.model?.contextWindow ?? 0,
     actualTokens: input.usage?.tokens ?? null,
     estimatedTokens: categories.reduce((total, c) => total + c.tokens, 0),
     categories,

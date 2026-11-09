@@ -15,24 +15,26 @@
 const seconds = Number(process.argv[2] ?? 5);
 
 if (!process.stdin.isTTY) {
-  console.error("paste-probe: stdin must be a terminal");
+  console.error('paste-probe: stdin must be a terminal');
   process.exit(1);
 }
 
 const chunks = [];
 const finish = () => {
-  process.stdout.write("\x1b[?2004l");
+  process.stdout.write('\x1b[?2004l');
   process.stdin.setRawMode(false);
   const data = Buffer.concat(chunks);
-  console.log(data.length === 0 ? "(no bytes)" : JSON.stringify(data.toString("latin1")));
+  console.log(
+    data.length === 0 ? '(no bytes)' : JSON.stringify(data.toString('latin1')),
+  );
   console.log(`${data.length} bytes`);
   process.exit(0);
 };
 
 console.log(`Press ctrl+v within ${seconds}s...`);
-process.stdout.write("\x1b[?2004h");
+process.stdout.write('\x1b[?2004h');
 process.stdin.setRawMode(true);
-process.stdin.on("data", (chunk) => {
+process.stdin.on('data', (chunk) => {
   chunks.push(chunk);
   if (chunk.includes(0x03)) finish();
 });

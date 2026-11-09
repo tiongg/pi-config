@@ -12,11 +12,11 @@ tell the images apart.
 
 ## ctrl+v
 
-| Clipboard | Result |
-|---|---|
-| image | pastes `[Image #n]` into the draft, preceded by a space when the draft ends in a non-space (pi exposes no cursor position) |
-| no image | info notice "No image in clipboard" |
-| unreadable | warning with the reason, e.g. a missing `xclip` |
+| Clipboard  | Result                                                                                                                     |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| image      | pastes `[Image #n]` into the draft, preceded by a space when the draft ends in a non-space (pi exposes no cursor position) |
+| no image   | info notice "No image in clipboard"                                                                                        |
+| unreadable | warning with the reason, e.g. a missing `xclip`                                                                            |
 
 Text paste is handled by your terminal and never reaches the extension:
 the terminal pastes clipboard text itself and only sends pi a raw `ctrl+v`

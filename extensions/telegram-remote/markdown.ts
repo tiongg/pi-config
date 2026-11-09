@@ -1,8 +1,8 @@
 export function escapeHtml(text: string): string {
   return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 /**
@@ -14,33 +14,33 @@ export function splitHtml(html: string, max: number): string[] {
   const chunks: string[] = [];
   let rest = html;
   while (rest.length > max) {
-    let cut = rest.lastIndexOf("\n", max);
+    let cut = rest.lastIndexOf('\n', max);
     if (cut < max / 2) cut = max;
-    const entityStart = rest.lastIndexOf("&", cut);
+    const entityStart = rest.lastIndexOf('&', cut);
     if (
       entityStart !== -1 &&
       cut - entityStart <= 10 &&
-      !rest.slice(entityStart, cut).includes(";")
+      !rest.slice(entityStart, cut).includes(';')
     ) {
       cut = entityStart;
     } else {
-      const tagStart = rest.lastIndexOf("<", cut);
+      const tagStart = rest.lastIndexOf('<', cut);
       if (
         tagStart !== -1 &&
         cut - tagStart <= 64 &&
-        !rest.slice(tagStart, cut).includes(">")
+        !rest.slice(tagStart, cut).includes('>')
       ) {
         cut = tagStart;
       }
     }
     chunks.push(rest.slice(0, cut));
-    rest = rest.slice(cut).replace(/^\n/, "");
+    rest = rest.slice(cut).replace(/^\n/, '');
   }
   if (rest) chunks.push(rest);
   return chunks;
 }
 
-const CODE_PLACEHOLDER = "\x00";
+const CODE_PLACEHOLDER = '\x00';
 
 function renderInline(md: string): string {
   const codes: string[] = [];
@@ -50,25 +50,25 @@ function renderInline(md: string): string {
     return `${CODE_PLACEHOLDER}${codes.length - 1}${CODE_PLACEHOLDER}`;
   });
   text = text
-    .replace(/^#{1,6} +([^\n]+)/gm, "<b>$1</b>")
+    .replace(/^#{1,6} +([^\n]+)/gm, '<b>$1</b>')
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
-    .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
   return text.replace(
     /\x00(\d+)\x00/g,
-    (_match, index: string) => codes[Number(index)] ?? "",
+    (_match, index: string) => codes[Number(index)] ?? '',
   );
 }
 
-type Block = { kind: "pre"; content: string } | { kind: "text"; html: string };
+type Block = { kind: 'pre'; content: string } | { kind: 'text'; html: string };
 
 /** Fence-aware split: odd segments (between ``` pairs) are code blocks. */
 function parseBlocks(md: string): Block[] {
   const blocks: Block[] = [];
-  const parts = md.split("```");
+  const parts = md.split('```');
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     if (i % 2 === 1) {
-      const newline = part.indexOf("\n");
+      const newline = part.indexOf('\n');
       const firstLine = newline === -1 ? part : part.slice(0, newline);
       const body =
         newline !== -1 && /^\w+$/.test(firstLine.trim())
@@ -76,18 +76,18 @@ function parseBlocks(md: string): Block[] {
           : part;
       if (body.trim()) {
         blocks.push({
-          kind: "pre",
-          content: escapeHtml(body.replace(/\n$/, "")),
+          kind: 'pre',
+          content: escapeHtml(body.replace(/\n$/, '')),
         });
       }
     } else if (part.trim()) {
-      blocks.push({ kind: "text", html: renderInline(part.trim()) });
+      blocks.push({ kind: 'text', html: renderInline(part.trim()) });
     }
   }
   return blocks;
 }
 
-const PRE_OVERHEAD = "<pre><code>".length + "</code></pre>".length;
+const PRE_OVERHEAD = '<pre><code>'.length + '</code></pre>'.length;
 
 function renderPre(content: string): string {
   return `<pre><code>${content}</code></pre>`;
@@ -99,7 +99,7 @@ function renderPre(content: string): string {
  */
 export function markdownChunks(md: string, max: number): string[] {
   const chunks: string[] = [];
-  let current = "";
+  let current = '';
   const pushPiece = (html: string): void => {
     if (!html) return;
     if (!current) current = html;
@@ -111,7 +111,7 @@ export function markdownChunks(md: string, max: number): string[] {
   };
 
   for (const block of parseBlocks(md)) {
-    if (block.kind === "text") {
+    if (block.kind === 'text') {
       for (const piece of splitHtml(block.html, max)) pushPiece(piece);
       continue;
     }
@@ -120,12 +120,12 @@ export function markdownChunks(md: string, max: number): string[] {
       continue;
     }
     const limit = max - PRE_OVERHEAD;
-    let carried = "";
-    for (const line of block.content.split("\n")) {
+    let carried = '';
+    for (const line of block.content.split('\n')) {
       for (const segment of splitHtml(line, limit)) {
         if (carried && carried.length + 1 + segment.length > limit) {
           pushPiece(renderPre(carried));
-          carried = "";
+          carried = '';
         }
         carried = carried ? `${carried}\n${segment}` : segment;
       }

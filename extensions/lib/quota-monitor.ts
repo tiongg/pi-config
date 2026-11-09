@@ -7,13 +7,20 @@
  * store, so other sessions and restarts can read them via getCachedReport.
  */
 
-import { EventEmitter } from "node:events";
-import { getQuotaAdapter } from "./quota/quota-registry.ts";
-import { quotaRetryDelay } from "./quota/quota.errors.ts";
-import { fetchQuotaReport, type QuotaKeySource } from "./quota/quota.service.ts";
-import type { QuotaAdapter, QuotaReport, QuotaWindow } from "./quota/quota.types.ts";
-import { hasQuota, wakeTime } from "./quota/quota.utils.ts";
-import { state, type StateStore } from "./state.ts";
+import { EventEmitter } from 'node:events';
+import { getQuotaAdapter } from './quota/quota-registry.ts';
+import { quotaRetryDelay } from './quota/quota.errors.ts';
+import {
+  fetchQuotaReport,
+  type QuotaKeySource,
+} from './quota/quota.service.ts';
+import type {
+  QuotaAdapter,
+  QuotaReport,
+  QuotaWindow,
+} from './quota/quota.types.ts';
+import { hasQuota, wakeTime } from './quota/quota.utils.ts';
+import { state, type StateStore } from './state.ts';
 
 export const QUOTA_POLL_MIN_MS = 15_000;
 export const QUOTA_POLL_MAX_MS = 5 * 60_000;
@@ -59,7 +66,7 @@ const CLOSED_WINDOW = { percent: 0, resetAt: null };
 
 function didWindowReset(
   p: QuotaWindow,
-  n: Pick<QuotaWindow, "percent" | "resetAt">,
+  n: Pick<QuotaWindow, 'percent' | 'resetAt'>,
 ): boolean {
   if (p.percent >= 100 && n.percent < 100) return true;
   if (p.resetAt === null) return false;
@@ -120,11 +127,11 @@ const cacheKey = (provider: string): string => `quota:${provider}:cache`;
 function isQuotaWindow(w: any): boolean {
   return (
     w !== null &&
-    typeof w === "object" &&
-    typeof w.label === "string" &&
-    typeof w.percent === "number" &&
-    typeof w.blocking === "boolean" &&
-    (w.resetAt === null || typeof w.resetAt === "number")
+    typeof w === 'object' &&
+    typeof w.label === 'string' &&
+    typeof w.percent === 'number' &&
+    typeof w.blocking === 'boolean' &&
+    (w.resetAt === null || typeof w.resetAt === 'number')
   );
 }
 
@@ -134,12 +141,12 @@ function readPersistedCache(
   now: number,
 ): CachedQuota | null {
   const raw = store.getItem<CachedQuota>(cacheKey(provider));
-  if (raw === null || typeof raw !== "object") return null;
+  if (raw === null || typeof raw !== 'object') return null;
   const { report, fetchedAt } = raw;
   if (
-    typeof fetchedAt !== "number" ||
+    typeof fetchedAt !== 'number' ||
     !report ||
-    typeof report !== "object" ||
+    typeof report !== 'object' ||
     report.provider !== provider ||
     !Array.isArray(report.windows) ||
     !report.windows.every(isQuotaWindow)
@@ -166,14 +173,11 @@ export function createQuotaMonitor(
   let generation = 0;
 
   const listeners = () =>
-    emitter.listenerCount("report") +
-    emitter.listenerCount("reset") +
-    emitter.listenerCount("error");
+    emitter.listenerCount('report') +
+    emitter.listenerCount('reset') +
+    emitter.listenerCount('error');
 
-  const emit = (
-    event: keyof QuotaEventMap,
-    ...args: unknown[]
-  ): void => {
+  const emit = (event: keyof QuotaEventMap, ...args: unknown[]): void => {
     try {
       emitter.emit(event, ...args);
     } catch (err) {
@@ -213,7 +217,7 @@ export function createQuotaMonitor(
     } catch (err) {
       if (started !== generation) return;
       inFlight = false;
-      emit("error", err instanceof Error ? err : new Error(String(err)));
+      emit('error', err instanceof Error ? err : new Error(String(err)));
       if (listeners() > 0) schedule(quotaRetryDelay(err, QUOTA_RETRY_MS));
       return;
     }
@@ -222,9 +226,9 @@ export function createQuotaMonitor(
     const previous = last;
     last = report;
     lastAt = now();
-    emit("report", report);
+    emit('report', report);
     if (previous && didQuotaReset(previous, report)) {
-      emit("reset", report, previous);
+      emit('reset', report, previous);
     }
     try {
       store.setItem(cacheKey(active.provider), { report, fetchedAt: lastAt });
@@ -270,7 +274,9 @@ export function createQuotaMonitor(
     getReport: () => last,
     getCachedReport: () => {
       if (last) return { report: last, fetchedAt: lastAt };
-      return adapter ? readPersistedCache(store, adapter.provider, now()) : null;
+      return adapter
+        ? readPersistedCache(store, adapter.provider, now())
+        : null;
     },
   };
 }

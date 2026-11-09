@@ -9,32 +9,13 @@
     "allowUnauthenticatedSocksProxy": true,
     "disabled": false,
     "allowSSHAgentSocket": true,
-    "allowedDomains": [
-      "github.com",
-      "*.github.com"
-    ],
+    "allowedDomains": ["github.com", "*.github.com"],
     "deniedDomains": []
   },
   "filesystem": {
-    "denyRead": [
-      "/Users",
-      "/home"
-    ],
-    "allowRead": [
-      ".",
-      "~/.config",
-      "~/.local",
-      "Library"
-    ],
-    "allowWrite": [
-      ".",
-      "/tmp"
-    ],
-    "denyWrite": [
-      ".env",
-      ".env.*",
-      "*.pem",
-      "*.key"
-    ]
+    "denyRead": ["/Users", "/home"],
+    "allowRead": [".", "~/.config", "~/.local", "Library"],
+    "allowWrite": [".", "/tmp"],
+    "denyWrite": [".env", ".env.*", "*.pem", "*.key"]
   }
 }

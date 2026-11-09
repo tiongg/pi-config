@@ -1,16 +1,16 @@
 export function formatClock(ms: number): string {
   const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-export function formatRemaining(fireAt: number, zeroLabel = "now"): string {
+export function formatRemaining(fireAt: number, zeroLabel = 'now'): string {
   const minutes = Math.ceil((fireAt - Date.now()) / 60_000);
   if (minutes <= 0) return zeroLabel;
   if (minutes < 60) return `${minutes}m`;
-  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
 }
 
-export type ParsedWhen = { fireAt: number; prompt: string }
+export type ParsedWhen = { fireAt: number; prompt: string };
 
 const UNIT_MS: Record<string, number> = {
   s: 1_000,
@@ -22,13 +22,13 @@ const UNIT_MS: Record<string, number> = {
 const MAX_DURATION_MS = 24 * UNIT_MS.d;
 
 const TIME_GRAMMAR =
-  "time must be HH:MM, 24-hour with two digits (e.g. at 14:30)";
+  'time must be HH:MM, 24-hour with two digits (e.g. at 14:30)';
 const USAGE_GRAMMAR =
-  "expected: in <duration> <prompt> (e.g. in 45m, in 2h30m) or at HH:MM [tomorrow] <prompt>";
+  'expected: in <duration> <prompt> (e.g. in 45m, in 2h30m) or at HH:MM [tomorrow] <prompt>';
 
 function parseDuration(token: string): number | { error: string } {
   if (!/^(?:\d+[smhd])+$/.test(token)) {
-    if (token === "") return { error: `missing duration - ${USAGE_GRAMMAR}` };
+    if (token === '') return { error: `missing duration - ${USAGE_GRAMMAR}` };
     if (/^\d+$/.test(token))
       return { error: `"${token}" is missing a time unit (s, m, h, or d)` };
     if (/\d$/.test(token))
@@ -43,14 +43,14 @@ function parseDuration(token: string): number | { error: string } {
 }
 
 function parseIn(rest: string, now: number): ParsedWhen | { error: string } {
-  const token = rest.match(/^\S+/)?.[0] ?? "";
+  const token = rest.match(/^\S+/)?.[0] ?? '';
   const duration = parseDuration(token);
-  if (typeof duration !== "number") return duration;
-  if (duration === 0) return { error: "duration is zero" };
+  if (typeof duration !== 'number') return duration;
+  if (duration === 0) return { error: 'duration is zero' };
   if (duration > MAX_DURATION_MS)
-    return { error: "duration must be at most 24 days" };
+    return { error: 'duration must be at most 24 days' };
   const prompt = rest.slice(token.length).trim();
-  if (!prompt) return { error: "prompt required" };
+  if (!prompt) return { error: 'prompt required' };
   return { fireAt: now + duration, prompt };
 }
 
@@ -60,11 +60,11 @@ function parseAt(rest: string, now: number): ParsedWhen | { error: string } {
   const hours = Number(match[1]);
   const minutes = Number(match[2]);
   if (hours > 23 || minutes > 59) return { error: TIME_GRAMMAR };
-  let tail = match[3] ?? "";
+  let tail = match[3] ?? '';
   const tomorrow = tail.match(/^tomorrow(?:\s+|$)/);
   if (tomorrow) tail = tail.slice(tomorrow[0].length);
   const prompt = tail.trim();
-  if (!prompt) return { error: "prompt required" };
+  if (!prompt) return { error: 'prompt required' };
   const today = new Date(now);
   const atTime = (daysAhead: number) =>
     new Date(
@@ -85,12 +85,13 @@ export function parseWhen(
   now: number,
 ): ParsedWhen | { error: string } {
   const text = args.trim();
-  const head = text.match(/^\S+/)?.[0] ?? "";
-  if (head === "in") return parseIn(text.slice(head.length).trim(), now);
-  if (head === "at") return parseAt(text.slice(head.length).trim(), now);
-  if (head === "tomorrow")
+  const head = text.match(/^\S+/)?.[0] ?? '';
+  if (head === 'in') return parseIn(text.slice(head.length).trim(), now);
+  if (head === 'at') return parseAt(text.slice(head.length).trim(), now);
+  if (head === 'tomorrow')
     return {
-      error: "tomorrow is only valid right after a time - at HH:MM tomorrow <prompt>",
+      error:
+        'tomorrow is only valid right after a time - at HH:MM tomorrow <prompt>',
     };
   return { error: USAGE_GRAMMAR };
 }

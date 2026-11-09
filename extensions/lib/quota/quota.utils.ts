@@ -1,4 +1,4 @@
-import type { QuotaReport, QuotaWindow } from "./quota.types.ts";
+import type { QuotaReport, QuotaWindow } from './quota.types.ts';
 
 export function exhaustedWindows(report: QuotaReport): QuotaWindow[] {
   return report.windows.filter((w) => w.blocking && w.percent >= 100);

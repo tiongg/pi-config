@@ -1,11 +1,11 @@
-import { quotaHttpError } from "./quota.errors.ts";
-import type { QuotaAdapter, QuotaReport, QuotaWindow } from "./quota.types.ts";
-import { hasQuota } from "./quota.utils.ts";
+import { quotaHttpError } from './quota.errors.ts';
+import type { QuotaAdapter, QuotaReport, QuotaWindow } from './quota.types.ts';
+import { hasQuota } from './quota.utils.ts';
 
-const ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
+const ANTHROPIC_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 // The usage endpoint answers 429 to any User-Agent not starting with
 // "claude-code/" (even pi's own "claude-cli/...").
-const ANTHROPIC_USAGE_USER_AGENT = "claude-code/2.1.280";
+const ANTHROPIC_USAGE_USER_AGENT = 'claude-code/2.1.280';
 
 export async function fetchAnthropicQuotaReport(
   apiKey: string,
@@ -13,17 +13,17 @@ export async function fetchAnthropicQuotaReport(
   const res = await fetch(ANTHROPIC_USAGE_URL, {
     headers: {
       Authorization: `Bearer ${apiKey}`,
-      "anthropic-beta": "oauth-2025-04-20",
-      "User-Agent": ANTHROPIC_USAGE_USER_AGENT,
+      'anthropic-beta': 'oauth-2025-04-20',
+      'User-Agent': ANTHROPIC_USAGE_USER_AGENT,
     },
     signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) throw quotaHttpError(res, "usage endpoint");
+  if (!res.ok) throw quotaHttpError(res, 'usage endpoint');
   return parseAnthropicUsageBody(await res.json());
 }
 
 function parseResetAt(value: unknown): number | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== 'string') return null;
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : null;
 }
@@ -31,7 +31,7 @@ function parseResetAt(value: unknown): number | null {
 function parseUsageWindow(label: string, raw: any): QuotaWindow {
   return {
     label,
-    percent: typeof raw.utilization === "number" ? raw.utilization : 0,
+    percent: typeof raw.utilization === 'number' ? raw.utilization : 0,
     resetAt: parseResetAt(raw.resets_at),
     blocking: true,
   };
@@ -40,27 +40,36 @@ function parseUsageWindow(label: string, raw: any): QuotaWindow {
 export function parseAnthropicUsageBody(body: any): QuotaReport {
   const fiveHour = body?.five_hour;
   const sevenDay = body?.seven_day;
-  const hasFiveHour = fiveHour !== null && typeof fiveHour === "object";
-  const hasSevenDay = sevenDay !== null && typeof sevenDay === "object";
+  const hasFiveHour = fiveHour !== null && typeof fiveHour === 'object';
+  const hasSevenDay = sevenDay !== null && typeof sevenDay === 'object';
   if (!hasFiveHour && !hasSevenDay) {
-    throw new Error("unexpected usage response shape");
+    throw new Error('unexpected usage response shape');
   }
   const windows: QuotaWindow[] = [];
-  if (hasFiveHour) windows.push(parseUsageWindow("5h", fiveHour));
-  if (hasSevenDay) windows.push(parseUsageWindow("wk", sevenDay));
+  if (hasFiveHour) windows.push(parseUsageWindow('5h', fiveHour));
+  if (hasSevenDay) windows.push(parseUsageWindow('wk', sevenDay));
   const extra = body?.extra_usage;
   if (extra?.is_enabled === true) {
-    const used = typeof extra.used_credits === "number" ? extra.used_credits : null;
-    const total = typeof extra.monthly_limit === "number" ? extra.monthly_limit : null;
+    const used =
+      typeof extra.used_credits === 'number' ? extra.used_credits : null;
+    const total =
+      typeof extra.monthly_limit === 'number' ? extra.monthly_limit : null;
     const percent =
-      typeof extra.utilization === "number"
+      typeof extra.utilization === 'number'
         ? extra.utilization
         : used !== null && total
           ? (used / total) * 100
           : 0;
-    windows.push({ label: "extra", percent, resetAt: null, blocking: true, used, total });
+    windows.push({
+      label: 'extra',
+      percent,
+      resetAt: null,
+      blocking: true,
+      used,
+      total,
+    });
   }
-  return { provider: "anthropic", windows };
+  return { provider: 'anthropic', windows };
 }
 
 /**
@@ -72,13 +81,13 @@ export function isAnthropicQuotaError(
   errorMessage: string,
   report: QuotaReport | null,
 ): boolean {
-  const squished = errorMessage.replace(/\s+/g, "");
+  const squished = errorMessage.replace(/\s+/g, '');
   if (!/429|rate.?limit/i.test(squished)) return false;
   return report !== null && !hasQuota(report);
 }
 
 export const anthropicQuotaAdapter: QuotaAdapter = {
-  provider: "anthropic",
+  provider: 'anthropic',
   fetchReport: fetchAnthropicQuotaReport,
   isQuotaError: isAnthropicQuotaError,
 };

@@ -1,26 +1,26 @@
 /** Tiers resolve against the active provider so helper calls bill against whatever the user is logged into. */
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 
-export type ModelTier = "fast" | "normal" | "high";
+export type ModelTier = 'fast' | 'normal' | 'high';
 
 export type TierMap = Record<ModelTier, string>;
 
-type ActiveModel = NonNullable<ExtensionContext["model"]>;
+type ActiveModel = NonNullable<ExtensionContext['model']>;
 
-const DEFAULT_PROVIDER = "anthropic";
+const DEFAULT_PROVIDER = 'anthropic';
 
 export const MODEL_TIERS: Record<string, TierMap> = {
-  zai: { fast: "glm-5.3-flash", normal: "glm-5.3", high: "glm-5.3" },
+  zai: { fast: 'glm-5.3-flash', normal: 'glm-5.3', high: 'glm-5.3' },
   anthropic: {
-    fast: "claude-haiku-5-5",
-    normal: "claude-sonnet-5-5",
-    high: "claude-opus-5-5",
+    fast: 'claude-haiku-5-5',
+    normal: 'claude-sonnet-5-5',
+    high: 'claude-opus-5-5',
   },
 };
 
 export function resolveModel(
-  ctx: Pick<ExtensionContext, "model" | "modelRegistry">,
+  ctx: Pick<ExtensionContext, 'model' | 'modelRegistry'>,
   tier: ModelTier,
 ): ActiveModel | undefined {
   const active = ctx.model;

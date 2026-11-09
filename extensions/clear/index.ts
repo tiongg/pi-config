@@ -1,23 +1,26 @@
-import { rm } from "node:fs/promises";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { rm } from 'node:fs/promises';
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
 export default function clearExtension(pi: ExtensionAPI) {
-  pi.registerCommand("clear", {
-    description: "Delete the current session file and start fresh",
+  pi.registerCommand('clear', {
+    description: 'Delete the current session file and start fresh',
     getArgumentCompletions: (prefix) => {
-      const options = ["force"];
+      const options = ['force'];
       const filtered = options.filter((o) => o.startsWith(prefix));
       return filtered.length > 0
         ? filtered.map((o) => ({ value: o, label: o }))
         : null;
     },
     handler: async (args, ctx) => {
-      const force = args.trim().toLowerCase() === "force";
+      const force = args.trim().toLowerCase() === 'force';
 
       const sessionFile = ctx.sessionManager.getSessionFile();
 
       if (!sessionFile) {
-        ctx.ui.notify("Current session is not persisted; nothing to delete.", "info");
+        ctx.ui.notify(
+          'Current session is not persisted; nothing to delete.',
+          'info',
+        );
         await ctx.newSession();
         return;
       }
@@ -26,16 +29,16 @@ export default function clearExtension(pi: ExtensionAPI) {
         if (!ctx.hasUI) {
           ctx.ui.notify(
             "Headless mode: /clear needs 'force' to delete a session.",
-            "error",
+            'error',
           );
           return;
         }
         const ok = await ctx.ui.confirm(
-          "Delete the current session permanently?",
+          'Delete the current session permanently?',
           sessionFile,
         );
         if (!ok) {
-          ctx.ui.notify("Cancelled - session kept.", "info");
+          ctx.ui.notify('Cancelled - session kept.', 'info');
           return;
         }
       }
@@ -48,19 +51,19 @@ export default function clearExtension(pi: ExtensionAPI) {
         withSession: async (freshCtx) => {
           try {
             await rm(sessionFile, { force: true });
-            freshCtx.ui.notify(`Session deleted: ${sessionFile}`, "info");
+            freshCtx.ui.notify(`Session deleted: ${sessionFile}`, 'info');
           } catch (error) {
             freshCtx.ui.notify(
               `Fresh session started, but deleting the old file failed: ${
                 error instanceof Error ? error.message : String(error)
               }`,
-              "error",
+              'error',
             );
           }
         },
       });
       if (result.cancelled) {
-        ctx.ui.notify("Cancelled — session kept.", "info");
+        ctx.ui.notify('Cancelled — session kept.', 'info');
       }
     },
   });

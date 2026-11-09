@@ -9,19 +9,15 @@
 import type {
   ExtensionAPI,
   ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
-import {
-  formatClock,
-  formatRemaining,
-  parseWhen,
-} from "../lib/time-utils.ts";
-import { createEventLog, state } from "../lib/state.ts";
+} from '@earendil-works/pi-coding-agent';
+import { formatClock, formatRemaining, parseWhen } from '../lib/time-utils.ts';
+import { createEventLog, state } from '../lib/state.ts';
 
-const WIDGET_KEY = "schedule";
-const SLOTS_KEY = "schedule";
-const events = createEventLog("schedule:events");
+const WIDGET_KEY = 'schedule';
+const SLOTS_KEY = 'schedule';
+const events = createEventLog('schedule:events');
 const USAGE =
-  "usage: /schedule in 45m <prompt> · /schedule at 14:30 <prompt> · /schedule at 14:30 tomorrow <prompt>";
+  'usage: /schedule in 45m <prompt> · /schedule at 14:30 <prompt> · /schedule at 14:30 tomorrow <prompt>';
 
 type Slot = {
   id: number;
@@ -29,14 +25,14 @@ type Slot = {
   fireAt: number;
   sessionId: string;
   timer: ReturnType<typeof setTimeout>;
-}
+};
 
 type PersistedSlot = {
   id: number;
   prompt: string;
   fireAt: number;
   sessionId: string;
-}
+};
 
 const slots = new Map<number, Slot>();
 let nextId = 1;
@@ -45,7 +41,7 @@ let tickTimer: ReturnType<typeof setInterval> | null = null;
 let activeSessionId: string | null = null;
 
 function previewLine(prompt: string): string {
-  const line = prompt.split("\n", 1)[0];
+  const line = prompt.split('\n', 1)[0];
   return line.length > 70 ? `${line.slice(0, 69)}…` : line;
 }
 
@@ -72,7 +68,7 @@ function renderWidget(ctx: ExtensionContext): void {
       `⏳ ${slots.size} scheduled · cancel: /schedule cancel <id>`,
       ...[...slots.values()].map(slotLine),
     ],
-    { placement: "aboveEditor" },
+    { placement: 'aboveEditor' },
   );
 }
 
@@ -93,12 +89,12 @@ function persistedSlots(): PersistedSlot[] {
   if (!Array.isArray(saved)) return [];
   return saved.filter(
     (s): s is PersistedSlot =>
-      typeof s === "object" &&
+      typeof s === 'object' &&
       s !== null &&
-      typeof (s as PersistedSlot).id === "number" &&
-      typeof (s as PersistedSlot).prompt === "string" &&
-      typeof (s as PersistedSlot).fireAt === "number" &&
-      typeof (s as PersistedSlot).sessionId === "string",
+      typeof (s as PersistedSlot).id === 'number' &&
+      typeof (s as PersistedSlot).prompt === 'string' &&
+      typeof (s as PersistedSlot).fireAt === 'number' &&
+      typeof (s as PersistedSlot).sessionId === 'string',
   );
 }
 
@@ -145,7 +141,7 @@ function fireSlot(pi: ExtensionAPI, ctx: ExtensionContext, slot: Slot): void {
       events.log(`#${slot.id} session switched at fire time - dormant`);
       ctx.ui.notify(
         `scheduled prompt #${slot.id} dropped: session switched`,
-        "warning",
+        'warning',
       );
       dropSlot(ctx, slot.id);
       return;
@@ -160,7 +156,7 @@ function fireSlot(pi: ExtensionAPI, ctx: ExtensionContext, slot: Slot): void {
       events.log(`#${slot.id} claimed elsewhere - dropped`);
       ctx.ui.notify(
         `scheduled prompt #${slot.id} already sent or replaced elsewhere - dropping`,
-        "info",
+        'info',
       );
       dropSlot(ctx, slot.id);
       return;
@@ -172,8 +168,8 @@ function fireSlot(pi: ExtensionAPI, ctx: ExtensionContext, slot: Slot): void {
     // It returns void: a failed send is surfaced by the host as a runtime
     // extension error.
     if (ctx.isIdle()) pi.sendUserMessage(slot.prompt);
-    else pi.sendUserMessage(slot.prompt, { deliverAs: "followUp" });
-    ctx.ui.notify(`scheduled prompt #${slot.id} sent`, "info");
+    else pi.sendUserMessage(slot.prompt, { deliverAs: 'followUp' });
+    ctx.ui.notify(`scheduled prompt #${slot.id} sent`, 'info');
     dropSlot(ctx, slot.id);
   } catch (err) {
     // A timer path must never crash the host; the slot simply goes away.
@@ -186,26 +182,26 @@ function fireSlot(pi: ExtensionAPI, ctx: ExtensionContext, slot: Slot): void {
 
 function showStatus(ctx: ExtensionContext): void {
   if (slots.size === 0) {
-    const lines = ["/schedule: nothing scheduled - /schedule in 30m <prompt>"];
+    const lines = ['/schedule: nothing scheduled - /schedule in 30m <prompt>'];
     // Recent events make slots that died overnight diagnosable.
     const recent = events.recent(3);
-    if (recent.length > 0) lines.push("recent:", ...recent);
-    ctx.ui.notify(lines.join("\n"), "info");
+    if (recent.length > 0) lines.push('recent:', ...recent);
+    ctx.ui.notify(lines.join('\n'), 'info');
     return;
   }
-  ctx.ui.notify([...slots.values()].map(slotLine).join("\n"), "info");
+  ctx.ui.notify([...slots.values()].map(slotLine).join('\n'), 'info');
 }
 
 function cancelSlots(ctx: ExtensionContext, target: string): void {
   if (slots.size === 0) {
-    ctx.ui.notify("/schedule: nothing scheduled", "info");
+    ctx.ui.notify('/schedule: nothing scheduled', 'info');
     return;
   }
   if (!target) {
-    ctx.ui.notify("usage: /schedule cancel <id>|all", "warning");
+    ctx.ui.notify('usage: /schedule cancel <id>|all', 'warning');
     return;
   }
-  if (target.toLowerCase() === "all") {
+  if (target.toLowerCase() === 'all') {
     const count = slots.size;
     for (const slot of slots.values()) clearTimeout(slot.timer);
     slots.clear();
@@ -215,24 +211,25 @@ function cancelSlots(ctx: ExtensionContext, target: string): void {
     events.log(`cancelled ${count} scheduled prompt(s)`);
     renderWidget(ctx);
     ctx.ui.notify(
-      `cancelled ${count} scheduled prompt${count === 1 ? "" : "s"}`,
-      "info",
+      `cancelled ${count} scheduled prompt${count === 1 ? '' : 's'}`,
+      'info',
     );
     return;
   }
   const id = Number(target);
   if (!Number.isInteger(id) || !dropSlot(ctx, id)) {
-    ctx.ui.notify(`/schedule cancel: no scheduled prompt #${target}`, "warning");
+    ctx.ui.notify(
+      `/schedule cancel: no scheduled prompt #${target}`,
+      'warning',
+    );
     return;
   }
   const sessionId = ctx.sessionManager.getSessionId();
   persistSlots(
-    persistedSlots().filter(
-      (s) => !(s.id === id && s.sessionId === sessionId),
-    ),
+    persistedSlots().filter((s) => !(s.id === id && s.sessionId === sessionId)),
   );
   events.log(`cancelled #${id}`);
-  ctx.ui.notify(`cancelled #${id}`, "info");
+  ctx.ui.notify(`cancelled #${id}`, 'info');
 }
 
 function restoreSlots(pi: ExtensionAPI, ctx: ExtensionContext): void {
@@ -240,13 +237,13 @@ function restoreSlots(pi: ExtensionAPI, ctx: ExtensionContext): void {
   const mine = persistedSlots().filter((s) => s.sessionId === sessionId);
   if (mine.length === 0) return;
   ctx.ui.notify(
-    `restoring ${mine.length} scheduled prompt${mine.length === 1 ? "" : "s"}`,
-    "info",
+    `restoring ${mine.length} scheduled prompt${mine.length === 1 ? '' : 's'}`,
+    'info',
   );
   events.log(
     `restored ${mine.length} scheduled prompt(s) (${mine
       .map((s) => `#${s.id}`)
-      .join(" ")})`,
+      .join(' ')})`,
   );
   for (const saved of mine) {
     if (!slots.has(saved.id)) armSlot(pi, ctx, saved);
@@ -256,11 +253,11 @@ function restoreSlots(pi: ExtensionAPI, ctx: ExtensionContext): void {
 }
 
 export default function scheduleExtension(pi: ExtensionAPI) {
-  pi.registerCommand("schedule", {
-    description: "Schedule a prompt to fire later (in 45m / at 14:30)",
+  pi.registerCommand('schedule', {
+    description: 'Schedule a prompt to fire later (in 45m / at 14:30)',
     getArgumentCompletions: (prefix) => {
-      const options = ["status", "cancel"];
-      if (prefix.startsWith("cancel")) options.push("all");
+      const options = ['status', 'cancel'];
+      if (prefix.startsWith('cancel')) options.push('all');
       const filtered = options.filter((o) => o.startsWith(prefix));
       return filtered.length > 0
         ? filtered.map((o) => ({ value: o, label: o }))
@@ -270,17 +267,17 @@ export default function scheduleExtension(pi: ExtensionAPI) {
       const text = args.trim();
       const [sub, ...rest] = text.split(/\s+/);
       const lower = sub.toLowerCase();
-      if (lower === "status" || lower === "") {
+      if (lower === 'status' || lower === '') {
         showStatus(ctx);
         return;
       }
-      if (lower === "cancel") {
-        cancelSlots(ctx, rest.join(" "));
+      if (lower === 'cancel') {
+        cancelSlots(ctx, rest.join(' '));
         return;
       }
       const parsed = parseWhen(text, Date.now());
-      if ("error" in parsed) {
-        ctx.ui.notify(`${parsed.error}\n${USAGE}`, "warning");
+      if ('error' in parsed) {
+        ctx.ui.notify(`${parsed.error}\n${USAGE}`, 'warning');
         return;
       }
       const id = nextSlotId();
@@ -295,20 +292,20 @@ export default function scheduleExtension(pi: ExtensionAPI) {
       events.log(`scheduled #${id} - ${previewLine(slot.prompt)}`);
       ctx.ui.notify(
         `scheduled #${id} fires ${formatClock(slot.fireAt)} (${formatRemaining(slot.fireAt)})`,
-        "info",
+        'info',
       );
       renderWidget(ctx);
       ensureTick(ctx);
     },
   });
 
-  pi.on("session_start", (_event, ctx) => {
+  pi.on('session_start', (_event, ctx) => {
     activeSessionId = ctx.sessionManager.getSessionId();
     restoreSlots(pi, ctx);
   });
 
   // Also fires on every session switch; persisted slots stay on disk for restoreSlots.
-  pi.on("session_shutdown", (_event, ctx) => {
+  pi.on('session_shutdown', (_event, ctx) => {
     for (const slot of slots.values()) clearTimeout(slot.timer);
     slots.clear();
     stopTick();

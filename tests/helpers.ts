@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
 type Handler = (event: any, ctx: any) => any;
 
@@ -11,14 +11,18 @@ export function createPiStub() {
     on: (event: string, handler: Handler) => {
       handlers.set(event, [...(handlers.get(event) ?? []), handler]);
       return () => {
-        handlers.set(event, (handlers.get(event) ?? []).filter((h) => h !== handler));
+        handlers.set(
+          event,
+          (handlers.get(event) ?? []).filter((h) => h !== handler),
+        );
       };
     },
     registerCommand: (name: string, def: any) => void commands.set(name, def),
     registerShortcut: (key: string, def: any) => void shortcuts.set(key, def),
     registerToolRenderer: () => {},
     registerEntryRenderer: () => {},
-    appendEntry: (type: string, data: unknown) => void entries.push({ type, data }),
+    appendEntry: (type: string, data: unknown) =>
+      void entries.push({ type, data }),
   } as unknown as ExtensionAPI;
 
   const dispatch = async (event: string, payload: unknown, ctx: any = {}) => {
@@ -35,7 +39,7 @@ export const plainTheme: any = { fg: (_color: string, text: string) => text };
  * modelRegistry stub whose streamSimple replays `events`; "hang" never yields.
  * find() resolves any model and records each lookup as "provider/id".
  */
-export function ctxWithStream(events: any[] | "hang") {
+export function ctxWithStream(events: any[] | 'hang') {
   let calls = 0;
   const finds: string[] = [];
   return {
@@ -49,7 +53,7 @@ export function ctxWithStream(events: any[] | "hang") {
       streamSimple: () => {
         calls++;
         return (async function* () {
-          if (events === "hang") await new Promise(() => {});
+          if (events === 'hang') await new Promise(() => {});
           for (const ev of events) yield ev;
         })();
       },
@@ -58,4 +62,4 @@ export function ctxWithStream(events: any[] | "hang") {
   } as any;
 }
 
-export const textDelta = (delta: string) => ({ type: "text_delta", delta });
+export const textDelta = (delta: string) => ({ type: 'text_delta', delta });

@@ -5,27 +5,27 @@
  * files opened this run are never touched.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   readdirSync,
   rmdirSync,
   statSync,
   unlinkSync,
-} from "node:fs";
-import { dirname, join, relative } from "node:path";
+} from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
   ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
-import { state, type StateStore } from "../lib/state.ts";
+} from '@earendil-works/pi-coding-agent';
+import { state, type StateStore } from '../lib/state.ts';
 
 const STALE_AFTER_DAYS = 7;
 const DAY_MS = 86_400_000;
 const THROTTLE_MS = 86_400_000;
-const LAST_RUN_KEY = "staleSessions.lastRun";
-const LAST_CLEANUP_KEY = "staleSessions.lastCleanup";
+const LAST_RUN_KEY = 'staleSessions.lastRun';
+const LAST_CLEANUP_KEY = 'staleSessions.lastCleanup';
 const BYTES_PER_MB = 1024 * 1024;
 
 export interface StaleSession {
@@ -76,7 +76,7 @@ export function findStaleSessions(
       continue;
     }
     for (const file of files) {
-      if (!file.isFile() || !file.name.endsWith(".jsonl")) continue;
+      if (!file.isFile() || !file.name.endsWith('.jsonl')) continue;
       const path = join(projectPath, file.name);
       if (protectedFiles.has(path)) continue;
       let stats;
@@ -98,8 +98,8 @@ export function findStaleSessions(
 
 /** Mirrors pi's session selector: `trash` first so files stay recoverable, unlink as fallback. */
 function removeFile(path: string): boolean {
-  const args = path.startsWith("-") ? ["--", path] : [path];
-  const trashed = spawnSync("trash", args, { encoding: "utf-8" });
+  const args = path.startsWith('-') ? ['--', path] : [path];
+  const trashed = spawnSync('trash', args, { encoding: 'utf-8' });
   if (trashed.status === 0 || !existsSync(path)) return true;
   try {
     unlinkSync(path);
@@ -142,10 +142,14 @@ export function runSweep(sessionDir: string, dry = false): SweepOutcome {
   return { candidates, removed, bytes };
 }
 
-function reportRemoval(ctx: ExtensionContext, removed: number, bytes: number): void {
+function reportRemoval(
+  ctx: ExtensionContext,
+  removed: number,
+  bytes: number,
+): void {
   ctx.ui.notify(
     `Removed ${removed} stale session(s) (${formatMB(bytes)} MB freed)`,
-    "info",
+    'info',
   );
 }
 
@@ -154,7 +158,7 @@ function onSessionStart(ctx: ExtensionContext): void {
   if (file) protectedFiles.add(file);
 
   const lastRun = store.getItem<number>(LAST_RUN_KEY);
-  if (typeof lastRun === "number" && Date.now() - lastRun < THROTTLE_MS) return;
+  if (typeof lastRun === 'number' && Date.now() - lastRun < THROTTLE_MS) return;
 
   try {
     const { removed, bytes } = runSweep(ctx.sessionManager.getSessionDir());
@@ -171,7 +175,7 @@ function onSessionStart(ctx: ExtensionContext): void {
 function listDryRun(sessionDir: string, ctx: ExtensionCommandContext): void {
   const { candidates } = runSweep(sessionDir, true);
   if (candidates.length === 0) {
-    ctx.ui.notify("No stale sessions found.", "info");
+    ctx.ui.notify('No stale sessions found.', 'info');
     return;
   }
   const root = dirname(sessionDir);
@@ -182,30 +186,30 @@ function listDryRun(sessionDir: string, ctx: ExtensionCommandContext): void {
   const bytes = candidates.reduce((sum, candidate) => sum + candidate.bytes, 0);
   ctx.ui.notify(
     [
-      "Dry run - stale sessions that would be deleted:",
+      'Dry run - stale sessions that would be deleted:',
       ...lines,
       `${candidates.length} session(s), ${formatMB(bytes)} MB would be freed`,
-    ].join("\n"),
-    "info",
+    ].join('\n'),
+    'info',
   );
 }
 
 export default function cleanupExtension(pi: ExtensionAPI) {
-  pi.on("session_start", (_event, ctx) => {
+  pi.on('session_start', (_event, ctx) => {
     onSessionStart(ctx);
   });
 
-  pi.registerCommand("cleanup", {
-    description: "Delete stale session files (older than 7 days)",
+  pi.registerCommand('cleanup', {
+    description: 'Delete stale session files (older than 7 days)',
     getArgumentCompletions: (prefix) => {
-      const options = ["dry"];
+      const options = ['dry'];
       const filtered = options.filter((o) => o.startsWith(prefix));
       return filtered.length > 0
         ? filtered.map((o) => ({ value: o, label: o }))
         : null;
     },
     handler: async (args, ctx) => {
-      const dry = args.trim().toLowerCase() === "dry";
+      const dry = args.trim().toLowerCase() === 'dry';
       try {
         // Commands run inside the current session; its file is protected
         // like every session opened this run.
@@ -219,11 +223,11 @@ export default function cleanupExtension(pi: ExtensionAPI) {
         const { removed, bytes } = runSweep(sessionDir);
         store.setItem(LAST_RUN_KEY, Date.now());
         if (removed.length > 0) reportRemoval(ctx, removed.length, bytes);
-        else ctx.ui.notify("No stale sessions found.", "info");
+        else ctx.ui.notify('No stale sessions found.', 'info');
       } catch (err) {
         ctx.ui.notify(
           `Cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
-          "error",
+          'error',
         );
       }
     },

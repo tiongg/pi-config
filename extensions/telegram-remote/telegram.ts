@@ -1,7 +1,7 @@
 /** grammY transport for telegram-remote. Keep it free of pi imports; index.ts maps sessions onto topics. */
 
-import { Bot, GrammyError, HttpError, InlineKeyboard } from "grammy";
-import { splitHtml } from "./markdown.ts";
+import { Bot, GrammyError, HttpError, InlineKeyboard } from 'grammy';
+import { splitHtml } from './markdown.ts';
 
 export type TelegramMessage = {
   messageId: number;
@@ -32,7 +32,7 @@ export type AskOptions = {
 };
 
 /** How an ask ended: a button answer, "timeout", or undefined (never sent / cancelled). */
-export type TelegramAskOutcome = TelegramCallback | "timeout" | undefined;
+export type TelegramAskOutcome = TelegramCallback | 'timeout' | undefined;
 
 export type TelegramAsk = {
   result: Promise<TelegramAskOutcome>;
@@ -67,7 +67,7 @@ export class PollConflictError extends Error {
   constructor(cause: unknown) {
     const detail = cause instanceof Error ? cause.message : String(cause);
     super(`another poller owns this bot token (${detail})`);
-    this.name = "PollConflictError";
+    this.name = 'PollConflictError';
   }
 }
 
@@ -95,7 +95,7 @@ function isPollConflict(err: unknown): boolean {
     err instanceof GrammyError &&
     (err.error_code === 409 ||
       /terminated by other (long polling|getUpdates request)/i.test(
-        err.description ?? "",
+        err.description ?? '',
       ))
   );
 }
@@ -144,16 +144,18 @@ export class TelegramTransport {
     this.bot = new Bot(options.botToken, {
       client: { timeoutSeconds: API_TIMEOUT_SECONDS },
     });
-    this.bot.on("message", (ctx) => {
+    this.bot.on('message', (ctx) => {
       const media =
         !ctx.message.text ||
-        !!(ctx.message.photo ||
+        !!(
+          ctx.message.photo ||
           ctx.message.document ||
           ctx.message.voice ||
           ctx.message.video_note ||
           ctx.message.sticker ||
           ctx.message.audio ||
-          ctx.message.video);
+          ctx.message.video
+        );
       this.onMessage?.({
         messageId: ctx.message.message_id,
         chatId: ctx.chat.id,
@@ -164,12 +166,12 @@ export class TelegramTransport {
         isMedia: media,
       });
     });
-    this.bot.on("callback_query", (ctx) => {
+    this.bot.on('callback_query', (ctx) => {
       const callback: TelegramCallback = {
         chatId: ctx.chat?.id ?? 0,
         messageId: ctx.callbackQuery.message?.message_id ?? 0,
         fromUserId: ctx.callbackQuery.from.id,
-        data: ctx.callbackQuery.data ?? "",
+        data: ctx.callbackQuery.data ?? '',
       };
       void ctx.answerCallbackQuery().catch(() => {});
       const pending = this.pendingAsks.get(callback.messageId);
@@ -208,7 +210,7 @@ export class TelegramTransport {
       throw err instanceof Error ? err : new Error(String(err));
     }
     this.polling = this.bot
-      .start({ allowed_updates: ["message", "callback_query"] })
+      .start({ allowed_updates: ['message', 'callback_query'] })
       .then(
         () => undefined,
         (err) => {
@@ -248,7 +250,7 @@ export class TelegramTransport {
         await this.withRetry(() =>
           this.bot.api.sendMessage(this.options.chatId, chunk, {
             message_thread_id: topicId,
-            parse_mode: "HTML",
+            parse_mode: 'HTML',
             reply_parameters:
               i === 0 && opts?.replyToMessageId
                 ? {
@@ -293,7 +295,7 @@ export class TelegramTransport {
           sent = await this.withRetry(() =>
             this.bot.api.sendMessage(this.options.chatId, html, {
               message_thread_id: topicId,
-              parse_mode: "HTML",
+              parse_mode: 'HTML',
               reply_markup: keyboard,
             }),
           );
@@ -313,7 +315,7 @@ export class TelegramTransport {
           return;
         }
         const timer = setTimeout(
-          () => this.finishAsk(sent.message_id, "timeout"),
+          () => this.finishAsk(sent.message_id, 'timeout'),
           opts.timeoutMs,
         );
         this.pendingAsks.set(sent.message_id, {
@@ -368,17 +370,17 @@ export class TelegramTransport {
     } catch (err) {
       // Only "thread not found" means no; network/API errors must not
       // look like a missing topic or the bridge would create a duplicate.
-      if (err instanceof GrammyError && /not found/i.test(err.description ?? "")) {
+      if (
+        err instanceof GrammyError &&
+        /not found/i.test(err.description ?? '')
+      ) {
         return false;
       }
       throw err;
     }
   }
 
-  private finishAsk(
-    messageId: number,
-    outcome: TelegramAskOutcome,
-  ): void {
+  private finishAsk(messageId: number, outcome: TelegramAskOutcome): void {
     const pending = this.pendingAsks.get(messageId);
     if (!pending) return;
     this.pendingAsks.delete(messageId);
@@ -402,7 +404,7 @@ export class TelegramTransport {
   ): void {
     void this.bot.api
       .editMessageText(this.options.chatId, messageId, `${html}\n${noteHtml}`, {
-        parse_mode: "HTML",
+        parse_mode: 'HTML',
       })
       .catch(() => {});
   }

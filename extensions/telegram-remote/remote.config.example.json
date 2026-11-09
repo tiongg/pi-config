@@ -1,8 +1,8 @@
 {
-	"botToken": "",
-	"chatId": 0,
-	"allowedUserIds": [],
-	"notifyTools": ["subagent"],
-	"relayPermissions": true,
-	"permissionTimeoutMin": 10
+  "botToken": "",
+  "chatId": 0,
+  "allowedUserIds": [],
+  "notifyTools": ["subagent"],
+  "relayPermissions": true,
+  "permissionTimeoutMin": 10
 }

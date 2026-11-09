@@ -7,7 +7,7 @@
  * The provider therefore lives on globalThis under a Symbol.for() slot.
  */
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 
 export type RemoteAsk = {
   /** true/false = decided remotely (unanswered timeout denies); undefined = remote unavailable. */
@@ -22,7 +22,7 @@ export type RemoteAskProvider = (
   timeoutMs: number,
 ) => RemoteAsk;
 
-const PROVIDER_SLOT = Symbol.for("pi.extensions.remoteAskProvider");
+const PROVIDER_SLOT = Symbol.for('pi.extensions.remoteAskProvider');
 
 type ProviderHolder = { provider?: RemoteAskProvider };
 
@@ -56,7 +56,7 @@ export async function askUser(
     remote = undefined;
   }
   if (!remote) {
-    return ctx.ui.confirm(question, opts?.detail ?? "");
+    return ctx.ui.confirm(question, opts?.detail ?? '');
   }
   if (!ctx.hasUI) {
     // Headless: the remote side is the only side; deny when it cannot ask.
@@ -65,7 +65,7 @@ export async function askUser(
   }
 
   const controller = new AbortController();
-  const tui = ctx.ui.confirm(question, opts?.detail ?? "", {
+  const tui = ctx.ui.confirm(question, opts?.detail ?? '', {
     signal: controller.signal,
   });
   let settled = false;
@@ -78,7 +78,7 @@ export async function askUser(
     };
     const tuiDecided = (value: boolean) => {
       if (dismissedTui) return; // our own abort; the remote side already settled
-      remote?.cancel("answered in the TUI");
+      remote?.cancel('answered in the TUI');
       settle(value);
     };
     remote.answer.then(

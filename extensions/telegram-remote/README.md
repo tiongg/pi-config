@@ -19,11 +19,11 @@ Two layers:
    `123456789:AAE...`).
 
 2. **Create a forum group.** In Telegram, create a new group, then in its
-   settings enable *Topics* (this makes it a forum group with one topic
+   settings enable _Topics_ (this makes it a forum group with one topic
    per discussion thread).
 
 3. **Add the bot to the group as admin.** The bot needs at least the
-   *Manage Topics* permission to create, delete, and check topics.
+   _Manage Topics_ permission to create, delete, and check topics.
 
 4. **Discover your ids.** Fill the token into the config file (below),
    restart pi, and run `/remote setup`. This starts a probe that prints
@@ -37,14 +37,14 @@ Two layers:
    contains `extensions/`; it is gitignored and live-mounted into
    containers by `pid`) and fill in:
 
-   | Field | Meaning |
-   |---|---|
-   | `botToken` | Bot token from BotFather |
-   | `chatId` | The forum group's chat id (number or string; negative for groups) |
-   | `allowedUserIds` | Telegram user ids allowed to talk to the session; **everyone else is ignored** |
-   | `notifyTools` | Tool names that get an intermediary ping while running (default `["subagent"]`) |
-   | `relayPermissions` | When `true`, approval prompts from gate extensions (e.g. auto-approve) are asked in the topic with Allow/Deny buttons **and** in the TUI at the same time; the first answer wins |
-   | `permissionTimeoutMin` | Minutes before an unanswered approval prompt times out (and is denied) |
+   | Field                  | Meaning                                                                                                                                                                          |
+   | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `botToken`             | Bot token from BotFather                                                                                                                                                         |
+   | `chatId`               | The forum group's chat id (number or string; negative for groups)                                                                                                                |
+   | `allowedUserIds`       | Telegram user ids allowed to talk to the session; **everyone else is ignored**                                                                                                   |
+   | `notifyTools`          | Tool names that get an intermediary ping while running (default `["subagent"]`)                                                                                                  |
+   | `relayPermissions`     | When `true`, approval prompts from gate extensions (e.g. auto-approve) are asked in the topic with Allow/Deny buttons **and** in the TUI at the same time; the first answer wins |
+   | `permissionTimeoutMin` | Minutes before an unanswered approval prompt times out (and is denied)                                                                                                           |
 
 6. **Connect.** Run `/remote on [label]` in pi. A topic named `label`
    (default: the session name) is created in the group and an activation
@@ -75,7 +75,7 @@ stickers) is not supported yet.
 
 - Digest on every settled run: the last assistant message rendered as
   Telegram HTML (code, bold, links), with an italic `Done in 2m 14s - 12
-  tool calls` subtext at the bottom.
+tool calls` subtext at the bottom.
 - One-liner pings for tools listed in `notifyTools`.
 - Every TUI-typed user message, as a bold `TUI` header plus blockquote.
 - `waiting for input in the TUI (...)` / `resumed` when a TUI dialog

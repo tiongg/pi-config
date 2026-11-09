@@ -13,28 +13,40 @@
  * Host usage: node extensions/lib/clipboard/clipboard-bridge.ts <dir>
  */
 
-import { randomUUID } from "node:crypto";
-import { realpathSync, watch } from "node:fs";
-import { access, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { readClipboard } from "./clipboard-reader.ts";
-import type { ClipboardContent } from "./clipboard.types.ts";
+import { randomUUID } from 'node:crypto';
+import { realpathSync, watch } from 'node:fs';
+import {
+  access,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readClipboard } from './clipboard-reader.ts';
+import type { ClipboardContent } from './clipboard.types.ts';
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif",
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
 };
 
 const RESCAN_MS = 500;
 
-const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const REQUEST_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-async function writeAtomic(dir: string, name: string, data: Buffer | string): Promise<void> {
+async function writeAtomic(
+  dir: string,
+  name: string,
+  data: Buffer | string,
+): Promise<void> {
   const tmp = join(dir, `.${randomUUID()}.tmp`);
-  await writeFile(tmp, data, { flag: "wx" });
+  await writeFile(tmp, data, { flag: 'wx' });
   await rename(tmp, join(dir, name));
 }
 
@@ -43,11 +55,17 @@ function sleep(ms: number): Promise<void> {
 }
 
 function parseResponse(extension: string, data: Buffer): ClipboardContent {
-  const mimeType = Object.keys(IMAGE_EXTENSIONS).find((m) => IMAGE_EXTENSIONS[m] === extension);
-  if (mimeType) return { kind: "image", data, mimeType };
-  if (extension === "empty") return { kind: "empty" };
-  if (extension === "unavailable") return { kind: "unavailable", reason: data.toString("utf8") };
-  return { kind: "unavailable", reason: `unexpected clipboard bridge response: ${extension}` };
+  const mimeType = Object.keys(IMAGE_EXTENSIONS).find(
+    (m) => IMAGE_EXTENSIONS[m] === extension,
+  );
+  if (mimeType) return { kind: 'image', data, mimeType };
+  if (extension === 'empty') return { kind: 'empty' };
+  if (extension === 'unavailable')
+    return { kind: 'unavailable', reason: data.toString('utf8') };
+  return {
+    kind: 'unavailable',
+    reason: `unexpected clipboard bridge response: ${extension}`,
+  };
 }
 
 export async function requestClipboard(
@@ -59,15 +77,20 @@ export async function requestClipboard(
   const request = join(dir, `req-${id}`);
   const responsePrefix = `res-${id}.`;
   try {
-    await writeAtomic(dir, `req-${id}`, "");
+    await writeAtomic(dir, `req-${id}`, '');
   } catch (err) {
-    return { kind: "unavailable", reason: `clipboard bridge unreachable: ${(err as Error).message}` };
+    return {
+      kind: 'unavailable',
+      reason: `clipboard bridge unreachable: ${(err as Error).message}`,
+    };
   }
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await sleep(pollMs);
-    const name = (await readdir(dir).catch(() => [])).find((n) => n.startsWith(responsePrefix));
+    const name = (await readdir(dir).catch(() => [])).find((n) =>
+      n.startsWith(responsePrefix),
+    );
     if (!name) continue;
     const file = join(dir, name);
     const data = await readFile(file);
@@ -75,21 +98,27 @@ export async function requestClipboard(
     return parseResponse(name.slice(responsePrefix.length), data);
   }
   await rm(request, { force: true });
-  return { kind: "unavailable", reason: "clipboard bridge did not respond" };
+  return { kind: 'unavailable', reason: 'clipboard bridge did not respond' };
 }
 
-function encodeResponse(content: ClipboardContent): { extension: string; data: Buffer | string } {
+function encodeResponse(content: ClipboardContent): {
+  extension: string;
+  data: Buffer | string;
+} {
   switch (content.kind) {
-    case "image": {
+    case 'image': {
       const extension = IMAGE_EXTENSIONS[content.mimeType];
       return extension
         ? { extension, data: content.data }
-        : { extension: "unavailable", data: `unsupported image type ${content.mimeType}` };
+        : {
+            extension: 'unavailable',
+            data: `unsupported image type ${content.mimeType}`,
+          };
     }
-    case "empty":
-      return { extension: "empty", data: "" };
-    case "unavailable":
-      return { extension: "unavailable", data: content.reason };
+    case 'empty':
+      return { extension: 'empty', data: '' };
+    case 'unavailable':
+      return { extension: 'unavailable', data: content.reason };
   }
 }
 
@@ -102,9 +131,10 @@ export function serveClipboard(
   const seen = new Set<string>();
 
   const answer = async (id: string) => {
-    const content = await read().catch(
-      (err): ClipboardContent => ({ kind: "unavailable", reason: (err as Error).message }),
-    );
+    const content = await read().catch((err): ClipboardContent => ({
+      kind: 'unavailable',
+      reason: (err as Error).message,
+    }));
     const request = join(dir, `req-${id}`);
     // The client deletes its request on timeout; answering it would orphan the response.
     const pending = await access(request).then(
@@ -120,8 +150,8 @@ export function serveClipboard(
   const scan = async () => {
     const names = await readdir(dir).catch(() => []);
     for (const name of names) {
-      if (!name.startsWith("req-")) continue;
-      const id = name.slice("req-".length);
+      if (!name.startsWith('req-')) continue;
+      const id = name.slice('req-'.length);
       if (!REQUEST_ID.test(id) || seen.has(id)) continue;
       seen.add(id);
       answer(id).catch(() => {});
@@ -129,7 +159,7 @@ export function serveClipboard(
   };
 
   const watcher = watch(dir, () => void scan());
-  watcher.on("error", () => {});
+  watcher.on('error', () => {});
   const timer = setInterval(() => void scan(), RESCAN_MS);
   void scan();
 
@@ -154,7 +184,7 @@ function isMainModule(): boolean {
 if (isMainModule()) {
   const dir = process.argv[2];
   if (!dir) {
-    console.error("usage: node clipboard-bridge.ts <dir>");
+    console.error('usage: node clipboard-bridge.ts <dir>');
     process.exit(1);
   }
   const server = serveClipboard(dir);
@@ -162,6 +192,6 @@ if (isMainModule()) {
     server.close();
     process.exit(0);
   };
-  process.on("SIGTERM", stop);
-  process.on("SIGINT", stop);
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
 }

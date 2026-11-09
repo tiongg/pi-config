@@ -8,33 +8,33 @@
  * is persisted per session id and re-armed when that session starts again.
  */
 
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type {
   ExtensionAPI,
   ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
-import { getQuotaAdapter } from "../lib/quota/quota-registry.ts";
-import { quotaRetryDelay } from "../lib/quota/quota.errors.ts";
-import { fetchQuotaReport } from "../lib/quota/quota.service.ts";
-import type { QuotaAdapter, QuotaReport } from "../lib/quota/quota.types.ts";
+} from '@earendil-works/pi-coding-agent';
+import { getQuotaAdapter } from '../lib/quota/quota-registry.ts';
+import { quotaRetryDelay } from '../lib/quota/quota.errors.ts';
+import { fetchQuotaReport } from '../lib/quota/quota.service.ts';
+import type { QuotaAdapter, QuotaReport } from '../lib/quota/quota.types.ts';
 import {
   exhaustedWindows,
   hasQuota,
   wakeTime,
-} from "../lib/quota/quota.utils.ts";
-import { formatClock, formatRemaining } from "../lib/time-utils.ts";
+} from '../lib/quota/quota.utils.ts';
+import { formatClock, formatRemaining } from '../lib/time-utils.ts';
 import {
   type CachedQuota,
   quotaMonitor,
   trackQuotaProvider,
-} from "../lib/quota-monitor.ts";
-import { createEventLog, state } from "../lib/state.ts";
+} from '../lib/quota-monitor.ts';
+import { createEventLog, state } from '../lib/state.ts';
 
 const DEFAULT_PROMPT =
-  "Your quota window reset; continue where you left off. Respawn any subagents that were previously used if needed";
-const WIDGET_KEY = "continue";
-const QUEUE_KEY = "continue";
-const events = createEventLog("continue:events");
+  'Your quota window reset; continue where you left off. Respawn any subagents that were previously used if needed';
+const WIDGET_KEY = 'continue';
+const QUEUE_KEY = 'continue';
+const events = createEventLog('continue:events');
 /** Lets the provider actually reopen the window before we re-check. */
 const RESET_BUFFER_MS = 30_000;
 const FETCH_RETRY_MS = 60_000;
@@ -50,7 +50,7 @@ const REQUEUE_WINDOW_MS = 10 * 60_000;
 
 function previewLines(prompt: string): string[] {
   return prompt
-    .split("\n")
+    .split('\n')
     .slice(0, 2)
     .map((line) => (line.length > 80 ? `${line.slice(0, 79)}…` : line));
 }
@@ -58,8 +58,8 @@ function previewLines(prompt: string): string[] {
 function widgetLines(prompt: string, resetAt: number | null): string[] {
   const when =
     resetAt === null
-      ? ""
-      : ` - fires ${formatClock(resetAt)} (${formatRemaining(resetAt, "resetting")})`;
+      ? ''
+      : ` - fires ${formatClock(resetAt)} (${formatRemaining(resetAt, 'resetting')})`;
   return [
     `⏳ /continue queued${when} · /continue cancel`,
     ...previewLines(prompt),
@@ -71,12 +71,12 @@ export function quotaExhaustedHint(
   report: QuotaReport | null,
 ): string {
   const labels = report ? exhaustedWindows(report).map((w) => w.label) : [];
-  const windows = labels.length > 0 ? ` (${labels.join(", ")})` : "";
+  const windows = labels.length > 0 ? ` (${labels.join(', ')})` : '';
   const wake = report ? wakeTime(report) : null;
   const clock =
     wake === null
-      ? ""
-      : ` - resets ${formatClock(wake)} (${formatRemaining(wake, "resetting")})`;
+      ? ''
+      : ` - resets ${formatClock(wake)} (${formatRemaining(wake, 'resetting')})`;
   return `${provider} quota exhausted${windows}${clock}. /continue to queue a prompt.`;
 }
 
@@ -88,9 +88,9 @@ type QueuedPrompt = {
   provider: string;
   /** Distinguishes the active wait loop from replaced ones. */
   generation: number;
-}
+};
 
-type PersistedQueue = { prompt: string; sessionId: string; provider?: string }
+type PersistedQueue = { prompt: string; sessionId: string; provider?: string };
 
 let queued: QueuedPrompt | null = null;
 let queueGeneration = 0;
@@ -155,7 +155,7 @@ function clearQueue(ctx: ExtensionContext): void {
 function renderWidget(ctx: ExtensionContext): void {
   if (!queued) return;
   ctx.ui.setWidget(WIDGET_KEY, widgetLines(queued.prompt, queuedResetAt), {
-    placement: "aboveEditor",
+    placement: 'aboveEditor',
   });
 }
 
@@ -177,35 +177,31 @@ export function shouldFireOptimistically(
   return wake !== null && now >= wake + OPTIMISTIC_FIRE_MS;
 }
 
-export type ResetAction = "fire" | "hold" | "ignore"
+export type ResetAction = 'fire' | 'hold' | 'ignore';
 
 export function resetAction(
   slot: { sessionId: string; provider: string },
   report: QuotaReport,
   activeSessionId: string,
 ): ResetAction {
-  if (slot.sessionId !== activeSessionId) return "ignore";
-  if (report.provider !== slot.provider) return "ignore";
-  return hasQuota(report) ? "fire" : "hold";
+  if (slot.sessionId !== activeSessionId) return 'ignore';
+  if (report.provider !== slot.provider) return 'ignore';
+  return hasQuota(report) ? 'fire' : 'hold';
 }
 
 /** Fast path: the monitor polls every 15s through a reset, so this usually fires before the wait loop's reset+30s wake. */
 function armQuotaResetWatcher(pi: ExtensionAPI, ctx: ExtensionContext): void {
   if (offQuotaReset) return;
-  offQuotaReset = quotaMonitor.on("reset", (report) => {
+  offQuotaReset = quotaMonitor.on('reset', (report) => {
     const slot = queued;
     if (!slot) return;
-    const action = resetAction(
-      slot,
-      report,
-      ctx.sessionManager.getSessionId(),
-    );
-    if (action === "fire") {
-      events.log("quota reset detected - sending");
+    const action = resetAction(slot, report, ctx.sessionManager.getSessionId());
+    if (action === 'fire') {
+      events.log('quota reset detected - sending');
       fireQueued(pi, ctx);
       return;
     }
-    if (action === "hold") {
+    if (action === 'hold') {
       queuedResetAt = wakeTime(report);
       renderWidget(ctx);
     }
@@ -217,8 +213,8 @@ function fireQueued(pi: ExtensionAPI, ctx: ExtensionContext): void {
   const slot = queued;
   if (!slot) return;
   if (ctx.sessionManager.getSessionId() !== slot.sessionId) {
-    events.log("session switched at fire time - queue stays dormant");
-    ctx.ui.notify("queued prompt dropped: session switched", "warning");
+    events.log('session switched at fire time - queue stays dormant');
+    ctx.ui.notify('queued prompt dropped: session switched', 'warning');
     clearQueue(ctx);
     return;
   }
@@ -230,26 +226,26 @@ function fireQueued(pi: ExtensionAPI, ctx: ExtensionContext): void {
   ) {
     // The persisted queue was claimed, sent, or replaced elsewhere (e.g.
     // another pi instance sharing the session); this slot stands down.
-    events.log("queue claimed elsewhere - dropped");
+    events.log('queue claimed elsewhere - dropped');
     ctx.ui.notify(
-      "queued prompt already sent or replaced elsewhere - dropping",
-      "info",
+      'queued prompt already sent or replaced elsewhere - dropping',
+      'info',
     );
     clearQueue(ctx);
     return;
   }
   state.removeItem(QUEUE_KEY);
-  events.log("sent queued prompt");
+  events.log('sent queued prompt');
   // sendUserMessage always triggers a turn when idle; while streaming it
   // needs an explicit delivery mode - followUp waits for the current turn.
   if (ctx.isIdle()) pi.sendUserMessage(slot.prompt);
-  else pi.sendUserMessage(slot.prompt, { deliverAs: "followUp" });
+  else pi.sendUserMessage(slot.prompt, { deliverAs: 'followUp' });
   firedPrompt = {
     prompt: slot.prompt,
     sessionId: slot.sessionId,
     at: Date.now(),
   };
-  ctx.ui.notify("quota reset - sending queued prompt", "info");
+  ctx.ui.notify('quota reset - sending queued prompt', 'info');
   clearQueue(ctx);
 }
 
@@ -284,7 +280,7 @@ async function waitForReset(
           events.log(`quota check failed: ${message}`);
           ctx.ui.notify(
             `Quota check failed (${message}) - retrying in ${Math.ceil(retryMs / 1000)}s, prompt stays queued`,
-            "warning",
+            'warning',
           );
         }
         await sleep(retryMs);
@@ -299,7 +295,7 @@ async function waitForReset(
       }
       queuedResetAt = wakeTime(report);
       if (shouldFireOptimistically(report, Date.now())) {
-        events.log("monitor still exhausted past reset - sending anyway");
+        events.log('monitor still exhausted past reset - sending anyway');
         fireQueued(pi, ctx);
         return;
       }
@@ -311,50 +307,52 @@ async function waitForReset(
     events.log(`wait loop stopped: ${message}`);
     ctx.ui.notify(
       `/continue wait loop stopped (${message}) - re-run /continue to re-queue`,
-      "warning",
+      'warning',
     );
   }
 }
 
 function showStatus(ctx: ExtensionContext): void {
   if (!queued) {
-    const lines = ["/continue: nothing queued - /continue <text> to queue a prompt"];
+    const lines = [
+      '/continue: nothing queued - /continue <text> to queue a prompt',
+    ];
     // Recent events make a queue that died overnight diagnosable.
     const recent = events.recent(3);
-    if (recent.length > 0) lines.push("recent:", ...recent);
-    ctx.ui.notify(lines.join("\n"), "info");
+    if (recent.length > 0) lines.push('recent:', ...recent);
+    ctx.ui.notify(lines.join('\n'), 'info');
     return;
   }
   const when =
     queuedResetAt === null
-      ? "reset time unknown (waiting for a quota check)"
-      : `fires ${formatClock(queuedResetAt)} (${formatRemaining(queuedResetAt, "resetting")})`;
+      ? 'reset time unknown (waiting for a quota check)'
+      : `fires ${formatClock(queuedResetAt)} (${formatRemaining(queuedResetAt, 'resetting')})`;
   ctx.ui.notify(
     [
       `/continue queued - ${when}`,
       ...previewLines(queued.prompt),
-      ...(events.recent(2).length > 0 ? ["recent:", ...events.recent(2)] : []),
-    ].join("\n"),
-    "info",
+      ...(events.recent(2).length > 0 ? ['recent:', ...events.recent(2)] : []),
+    ].join('\n'),
+    'info',
   );
 }
 
 function cancelQueued(ctx: ExtensionContext): void {
   if (!queued) {
-    ctx.ui.notify("/continue: nothing queued", "info");
+    ctx.ui.notify('/continue: nothing queued', 'info');
     return;
   }
   state.removeItem(QUEUE_KEY);
-  events.log("cancelled");
+  events.log('cancelled');
   clearQueue(ctx);
-  ctx.ui.notify("Queued /continue prompt cancelled", "info");
+  ctx.ui.notify('Queued /continue prompt cancelled', 'info');
 }
 
 function cancelForProviderSwitch(ctx: ExtensionContext): void {
   state.removeItem(QUEUE_KEY);
-  events.log("provider switched - cancelled");
+  events.log('provider switched - cancelled');
   clearQueue(ctx);
-  ctx.ui.notify("provider switched - queued /continue cancelled", "warning");
+  ctx.ui.notify('provider switched - queued /continue cancelled', 'warning');
 }
 
 function enqueue(
@@ -373,9 +371,9 @@ function enqueue(
   queuedResetAt = wakeTime(report);
   state.setItem(QUEUE_KEY, { prompt, sessionId, provider });
   events.log(
-    `${replaced ? "replaced queue" : "queued"} - ${previewLines(prompt)[0]}`,
+    `${replaced ? 'replaced queue' : 'queued'} - ${previewLines(prompt)[0]}`,
   );
-  if (replaced) ctx.ui.notify("replaced previous queued prompt", "info");
+  if (replaced) ctx.ui.notify('replaced previous queued prompt', 'info');
   armQuotaResetWatcher(pi, ctx);
   renderWidget(ctx);
   tickTimer = setInterval(() => renderWidget(ctx), 60_000);
@@ -390,7 +388,7 @@ export function syntheticReport(provider: string, now: number): QuotaReport {
     provider,
     windows: [
       {
-        label: "unknown",
+        label: 'unknown',
         percent: 100,
         resetAt: now - OPTIMISTIC_FIRE_MS,
         blocking: true,
@@ -401,12 +399,12 @@ export function syntheticReport(provider: string, now: number): QuotaReport {
 
 export function formatAge(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return "under a minute";
+  if (minutes < 1) return 'under a minute';
   if (minutes < 60) return `${minutes}m`;
-  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
 }
 
-export type QuotaFallback = { report: QuotaReport; note: string }
+export type QuotaFallback = { report: QuotaReport; note: string };
 
 /** Keeps the queue alive through a flaky endpoint (e.g. a 502): the cached report for the same provider, else a synthetic exhausted window. */
 export function quotaFallback(
@@ -434,8 +432,8 @@ function restoreQueue(pi: ExtensionAPI, ctx: ExtensionContext): void {
   const saved = state.getItem<PersistedQueue>(QUEUE_KEY);
   if (
     !saved ||
-    typeof saved.prompt !== "string" ||
-    typeof saved.sessionId !== "string" ||
+    typeof saved.prompt !== 'string' ||
+    typeof saved.sessionId !== 'string' ||
     saved.sessionId !== sessionId
   ) {
     return;
@@ -445,8 +443,8 @@ function restoreQueue(pi: ExtensionAPI, ctx: ExtensionContext): void {
     cancelForProviderSwitch(ctx);
     return;
   }
-  ctx.ui.notify("restoring queued /continue prompt", "info");
-  events.log("restored persisted queue");
+  ctx.ui.notify('restoring queued /continue prompt', 'info');
+  events.log('restored persisted queue');
   enqueue(
     pi,
     ctx,
@@ -457,10 +455,11 @@ function restoreQueue(pi: ExtensionAPI, ctx: ExtensionContext): void {
 }
 
 export default function continueExtension(pi: ExtensionAPI) {
-  pi.registerCommand("continue", {
-    description: "Queue a prompt to send when the active provider's quota window resets",
+  pi.registerCommand('continue', {
+    description:
+      "Queue a prompt to send when the active provider's quota window resets",
     getArgumentCompletions: (prefix) => {
-      const options = ["status", "cancel"];
+      const options = ['status', 'cancel'];
       const filtered = options.filter((o) => o.startsWith(prefix));
       return filtered.length > 0
         ? filtered.map((o) => ({ value: o, label: o }))
@@ -469,18 +468,18 @@ export default function continueExtension(pi: ExtensionAPI) {
     handler: async (args, ctx) => {
       const text = args.trim();
       const sub = text.toLowerCase();
-      if (sub === "status") {
+      if (sub === 'status') {
         showStatus(ctx);
         return;
       }
-      if (sub === "cancel") {
+      if (sub === 'cancel') {
         cancelQueued(ctx);
         return;
       }
       const provider = ctx.model?.provider;
       const adapter = getQuotaAdapter(provider);
       if (!adapter) {
-        ctx.ui.notify(`no quota info for ${provider ?? "(no model)"}`, "error");
+        ctx.ui.notify(`no quota info for ${provider ?? '(no model)'}`, 'error');
         return;
       }
       const prompt = text || DEFAULT_PROMPT;
@@ -497,7 +496,7 @@ export default function continueExtension(pi: ExtensionAPI) {
           quotaMonitor.getCachedReport(),
           Date.now(),
         );
-        ctx.ui.notify(fallback.note, "warning");
+        ctx.ui.notify(fallback.note, 'warning');
         report = fallback.report;
       }
 
@@ -515,7 +514,7 @@ export default function continueExtension(pi: ExtensionAPI) {
           sessionId,
           provider: adapter.provider,
         });
-        ctx.ui.notify("quota available - sending now", "info");
+        ctx.ui.notify('quota available - sending now', 'info');
         fireQueued(pi, ctx);
         return;
       }
@@ -524,13 +523,13 @@ export default function continueExtension(pi: ExtensionAPI) {
     },
   });
 
-  pi.on("session_start", (_event, ctx) => {
+  pi.on('session_start', (_event, ctx) => {
     activeSessionId = ctx.sessionManager.getSessionId();
     trackQuotaProvider(ctx.model?.provider, ctx.modelRegistry);
     restoreQueue(pi, ctx);
   });
 
-  pi.on("model_select", (event, ctx) => {
+  pi.on('model_select', (event, ctx) => {
     const provider = event.model.provider;
     trackQuotaProvider(provider, ctx.modelRegistry);
     if (queued && queued.provider !== provider) cancelForProviderSwitch(ctx);
@@ -538,14 +537,14 @@ export default function continueExtension(pi: ExtensionAPI) {
 
   // A recently fired prompt that bounced on quota is re-queued instead of
   // only hinted (the optimistic fire relies on this to self-heal).
-  pi.on("message_end", async (event, ctx) => {
+  pi.on('message_end', async (event, ctx) => {
     try {
       const message = event.message;
-      if (message.role !== "assistant") return;
+      if (message.role !== 'assistant') return;
       const assistant = message as AssistantMessage;
-      if (assistant.stopReason !== "error") return;
+      if (assistant.stopReason !== 'error') return;
       const errorMessage = assistant.errorMessage;
-      if (typeof errorMessage !== "string") return;
+      if (typeof errorMessage !== 'string') return;
       const adapter = getQuotaAdapter(ctx.model?.provider);
       if (!adapter) return;
       if (queued) return;
@@ -569,7 +568,8 @@ export default function continueExtension(pi: ExtensionAPI) {
       } catch {
         // The cached report is shared across sessions via disk and still knows the reset clock.
         const cached = quotaMonitor.getCachedReport();
-        report = cached?.report.provider === adapter.provider ? cached.report : null;
+        report =
+          cached?.report.provider === adapter.provider ? cached.report : null;
       }
       if (!adapter.isQuotaError(errorMessage, report)) return;
       // Teach the shared monitor about the exhaustion right away so its
@@ -578,14 +578,14 @@ export default function continueExtension(pi: ExtensionAPI) {
       if (fired && report && !hasQuota(report)) {
         firedPrompt = null;
         enqueue(pi, ctx, fired.prompt, adapter, report);
-        events.log("fired prompt bounced on quota - re-queued");
+        events.log('fired prompt bounced on quota - re-queued');
         ctx.ui.notify(
-          "fired prompt bounced off the quota again - re-queued",
-          "warning",
+          'fired prompt bounced off the quota again - re-queued',
+          'warning',
         );
         return;
       }
-      ctx.ui.notify(quotaExhaustedHint(adapter.provider, report), "warning");
+      ctx.ui.notify(quotaExhaustedHint(adapter.provider, report), 'warning');
     } catch {
       // The hint must never break the turn.
     }
@@ -594,23 +594,23 @@ export default function continueExtension(pi: ExtensionAPI) {
   // The re-queue window only covers the turn the fired prompt started: any
   // other user message ending up in the transcript means the user took
   // over, so a later 429 must not resurrect the fired prompt.
-  pi.on("message_end", (event) => {
-    if (!firedPrompt || event.message.role !== "user") return;
+  pi.on('message_end', (event) => {
+    if (!firedPrompt || event.message.role !== 'user') return;
     const content = event.message.content;
     const text =
-      typeof content === "string"
+      typeof content === 'string'
         ? content
         : content
-            ?.filter((part) => part.type === "text")
+            ?.filter((part) => part.type === 'text')
             .map((part) => (part as { text: string }).text)
-            .join("");
+            .join('');
     if (text !== firedPrompt.prompt) firedPrompt = null;
   });
 
   // Teardown on quit, /reload, and every session switch. Only the live
   // machinery dies here; the persisted queue stays dormant on disk and is
   // re-armed by restoreQueue when its session next starts.
-  pi.on("session_shutdown", (_event, ctx) => {
+  pi.on('session_shutdown', (_event, ctx) => {
     failureNotified = false;
     firedPrompt = null;
     clearQueue(ctx);

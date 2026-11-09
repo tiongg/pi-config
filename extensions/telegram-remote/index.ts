@@ -9,23 +9,23 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
   ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+} from '@earendil-works/pi-coding-agent';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   PollConflictError,
   TelegramTransport,
   type TelegramCallback,
   type TelegramMessage,
-} from "./telegram.ts";
-import { escapeHtml, markdownChunks } from "./markdown.ts";
+} from './telegram.ts';
+import { escapeHtml, markdownChunks } from './markdown.ts';
 import {
   clearRemoteAskProvider,
   setRemoteAskProvider,
   type RemoteAsk,
   type RemoteAskProvider,
-} from "../lib/remote-ask.ts";
+} from '../lib/remote-ask.ts';
 
 type RemoteConfig = {
   botToken: string;
@@ -48,25 +48,26 @@ type LockInfo = {
 };
 
 const CONFIG_PATH = fileURLToPath(
-  new URL("../../config/remote.config.json", import.meta.url),
+  new URL('../../config/remote.config.json', import.meta.url),
 );
 const LOCK_PATH = fileURLToPath(
-  new URL("../../config/.telegram-remote.lock", import.meta.url),
+  new URL('../../config/.telegram-remote.lock', import.meta.url),
 );
-const EXAMPLE_RELATIVE = "extensions/telegram-remote/remote.config.example.json";
+const EXAMPLE_RELATIVE =
+  'extensions/telegram-remote/remote.config.example.json';
 const LOCK_REFRESH_MS = 60_000;
 const SHUTDOWN_SEND_TIMEOUT_MS = 5_000;
 const FORWARD_CHUNK_CHARS = 3800;
 const DIGEST_CHUNK_CHARS = 3800;
-const DEFAULT_LABEL = "pi-session";
+const DEFAULT_LABEL = 'pi-session';
 
 function messageText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
   return content
-    .filter((part) => (part as { type?: string }).type === "text")
-    .map((part) => String((part as { text?: string }).text ?? ""))
-    .join("\n");
+    .filter((part) => (part as { type?: string }).type === 'text')
+    .map((part) => String((part as { text?: string }).text ?? ''))
+    .join('\n');
 }
 
 function formatDuration(ms: number): string {
@@ -74,18 +75,18 @@ function formatDuration(ms: number): string {
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
-  if (hours) return `${hours}h ${String(minutes).padStart(2, "0")}m`;
-  if (minutes) return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+  if (hours) return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  if (minutes) return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
   return `${seconds}s`;
 }
 
 function summarizeArgs(args: unknown, cap: number): string {
   const input = (args ?? {}) as Record<string, unknown>;
   const parts: string[] = [];
-  if (typeof input.agent === "string" && typeof input.task === "string") {
+  if (typeof input.agent === 'string' && typeof input.task === 'string') {
     parts.push(`${input.agent} - ${input.task}`);
   }
-  for (const key of ["tasks", "chain"]) {
+  for (const key of ['tasks', 'chain']) {
     if (Array.isArray(input[key])) {
       for (const item of input[key]) {
         const entry = item as { agent?: string; task?: string };
@@ -97,7 +98,7 @@ function summarizeArgs(args: unknown, cap: number): string {
       }
     }
   }
-  const text = parts.length > 0 ? parts.join("; ") : JSON.stringify(input);
+  const text = parts.length > 0 ? parts.join('; ') : JSON.stringify(input);
   return text.length > cap ? `${text.slice(0, Math.max(0, cap - 1))}...` : text;
 }
 
@@ -121,7 +122,7 @@ function pidAlive(pid: number): boolean {
     return true;
   } catch (err) {
     // EPERM means the process exists but belongs to another user.
-    return (err as NodeJS.ErrnoException).code === "EPERM";
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -132,7 +133,7 @@ async function loadConfig(): Promise<RemoteConfig> {
     );
   let raw: string;
   try {
-    raw = await readFile(CONFIG_PATH, "utf8");
+    raw = await readFile(CONFIG_PATH, 'utf8');
   } catch {
     throw fail(`config file not found: ${CONFIG_PATH}`);
   }
@@ -145,19 +146,19 @@ async function loadConfig(): Promise<RemoteConfig> {
     );
   }
   const botToken = parsed.botToken;
-  if (typeof botToken !== "string" || !botToken.trim()) {
-    throw fail("botToken is empty");
+  if (typeof botToken !== 'string' || !botToken.trim()) {
+    throw fail('botToken is empty');
   }
   const rawChatId = parsed.chatId;
   const chatId = Number(rawChatId);
   if (!rawChatId || !Number.isFinite(chatId) || chatId === 0) {
-    throw fail("chatId is missing");
+    throw fail('chatId is missing');
   }
   const allowed = Array.isArray(parsed.allowedUserIds)
     ? parsed.allowedUserIds.map(Number).filter((id) => Number.isFinite(id))
     : [];
   if (allowed.length === 0) {
-    throw fail("allowedUserIds is empty");
+    throw fail('allowedUserIds is empty');
   }
   return {
     botToken: botToken.trim(),
@@ -165,10 +166,10 @@ async function loadConfig(): Promise<RemoteConfig> {
     allowedUserIds: allowed,
     notifyTools: Array.isArray(parsed.notifyTools)
       ? parsed.notifyTools.map(String)
-      : ["subagent"],
+      : ['subagent'],
     relayPermissions: parsed.relayPermissions !== false,
     permissionTimeoutMin:
-      typeof parsed.permissionTimeoutMin === "number" &&
+      typeof parsed.permissionTimeoutMin === 'number' &&
       parsed.permissionTimeoutMin > 0
         ? parsed.permissionTimeoutMin
         : 10,
@@ -176,12 +177,12 @@ async function loadConfig(): Promise<RemoteConfig> {
 }
 
 const HELP_HTML = [
-  "<b>topic commands</b>",
-  "/steer &lt;text&gt; - steer the running agent",
-  "/stop - abort the current run",
-  "/status - show remote status",
-  "/help - list these commands",
-].join("\n");
+  '<b>topic commands</b>',
+  '/steer &lt;text&gt; - steer the running agent',
+  '/stop - abort the current run',
+  '/status - show remote status',
+  '/help - list these commands',
+].join('\n');
 
 export default function telegramRemote(pi: ExtensionAPI) {
   let config: RemoteConfig | undefined;
@@ -194,7 +195,7 @@ export default function telegramRemote(pi: ExtensionAPI) {
   let probeTransport: TelegramTransport | undefined;
 
   let lockTimer: ReturnType<typeof setInterval> | undefined;
-  let lockLabel = "";
+  let lockLabel = '';
 
   let runStart: number | undefined;
   let toolCount = 0;
@@ -212,12 +213,12 @@ export default function telegramRemote(pi: ExtensionAPI) {
   let askDepth = 0;
 
   function audit(text: string): void {
-    runtimeCtx?.ui.notify(text, "info");
+    runtimeCtx?.ui.notify(text, 'info');
   }
 
   async function readLock(): Promise<LockInfo | undefined> {
     try {
-      return JSON.parse(await readFile(LOCK_PATH, "utf8")) as LockInfo;
+      return JSON.parse(await readFile(LOCK_PATH, 'utf8')) as LockInfo;
     } catch {
       return undefined;
     }
@@ -228,7 +229,7 @@ export default function telegramRemote(pi: ExtensionAPI) {
     await mkdir(dirname(LOCK_PATH), { recursive: true });
     await writeFile(
       LOCK_PATH,
-      `${JSON.stringify({ pid: process.pid, ts: new Date().toISOString(), label }, null, "\t")}\n`,
+      `${JSON.stringify({ pid: process.pid, ts: new Date().toISOString(), label }, null, '\t')}\n`,
     );
   }
 
@@ -242,7 +243,7 @@ export default function telegramRemote(pi: ExtensionAPI) {
   }
 
   async function removeLock(): Promise<void> {
-    lockLabel = "";
+    lockLabel = '';
     await rm(LOCK_PATH, { force: true });
   }
 
@@ -257,12 +258,15 @@ export default function telegramRemote(pi: ExtensionAPI) {
     lockTimer = undefined;
   }
 
-  async function acquireLock(label: string, ctx: ExtensionContext): Promise<boolean> {
+  async function acquireLock(
+    label: string,
+    ctx: ExtensionContext,
+  ): Promise<boolean> {
     const lock = await readLock();
     if (lock && lock.pid !== process.pid && pidAlive(lock.pid)) {
       ctx.ui.notify(
-        `another session owns the Telegram poller (pid ${lock.pid}, since ${lock.ts}${lock.label ? `, ${lock.label}` : ""})`,
-        "error",
+        `another session owns the Telegram poller (pid ${lock.pid}, since ${lock.ts}${lock.label ? `, ${lock.label}` : ''})`,
+        'error',
       );
       return false;
     }
@@ -272,18 +276,18 @@ export default function telegramRemote(pi: ExtensionAPI) {
 
   async function ownershipText(): Promise<string> {
     const lock = await readLock();
-    if (!lock) return "poller: unowned";
+    if (!lock) return 'poller: unowned';
     if (lock.pid === process.pid) {
-      return `poller: owned by this session (pid ${lock.pid}${lock.label ? `, ${lock.label}` : ""})`;
+      return `poller: owned by this session (pid ${lock.pid}${lock.label ? `, ${lock.label}` : ''})`;
     }
-    const state = pidAlive(lock.pid) ? "owned" : "stale lock";
-    return `poller: ${state} by pid ${lock.pid}${lock.label ? ` (${lock.label})` : ""}, since ${lock.ts}`;
+    const state = pidAlive(lock.pid) ? 'owned' : 'stale lock';
+    return `poller: ${state} by pid ${lock.pid}${lock.label ? ` (${lock.label})` : ''}, since ${lock.ts}`;
   }
 
   function inject(
     ctx: ExtensionCommandContext,
     text: string,
-    mode: "normal" | "steer",
+    mode: 'normal' | 'steer',
     sourceMessageId?: number,
   ): void {
     const busy = ctx.signal !== undefined;
@@ -295,9 +299,9 @@ export default function telegramRemote(pi: ExtensionAPI) {
     }, 2000).unref?.();
     if (busy) {
       pi.sendUserMessage(`[tg] ${text}`, {
-        deliverAs: mode === "steer" ? "steer" : "followUp",
+        deliverAs: mode === 'steer' ? 'steer' : 'followUp',
       });
-      if (mode === "normal" && current && sender) {
+      if (mode === 'normal' && current && sender) {
         if (sourceMessageId) {
           pendingQueued.push({
             text: `[tg] ${text}`,
@@ -306,7 +310,7 @@ export default function telegramRemote(pi: ExtensionAPI) {
         }
         void sender.sendToTopic(
           current.topicId,
-          "queued - will run after current turn",
+          'queued - will run after current turn',
         );
       }
     } else {
@@ -324,28 +328,31 @@ export default function telegramRemote(pi: ExtensionAPI) {
     const cmd = text.split(/\s+/, 1)[0].toLowerCase();
     const arg = text.slice(cmd.length).trim();
     switch (cmd) {
-      case "/steer":
+      case '/steer':
         if (!arg) {
-          await sender.sendToTopic(current.topicId, "usage: /steer &lt;text&gt;");
+          await sender.sendToTopic(
+            current.topicId,
+            'usage: /steer &lt;text&gt;',
+          );
           return;
         }
-        inject(ctx, arg, "steer");
+        inject(ctx, arg, 'steer');
         return;
-      case "/stop":
+      case '/stop':
         ctx.abort();
-        await sender.sendToTopic(current.topicId, "stop requested");
+        await sender.sendToTopic(current.topicId, 'stop requested');
         return;
-      case "/status":
+      case '/status':
         await sender.sendToTopic(
           current.topicId,
           escapeHtml(`${statusLine()}\n${await ownershipText()}`),
         );
         return;
-      case "/help":
+      case '/help':
         await sender.sendToTopic(current.topicId, HELP_HTML);
         return;
       default:
-        await sender.sendToTopic(current.topicId, "unknown command");
+        await sender.sendToTopic(current.topicId, 'unknown command');
     }
   }
 
@@ -365,14 +372,14 @@ export default function telegramRemote(pi: ExtensionAPI) {
         }
         const text = msg.text?.trim();
         if (msg.isMedia || !text) {
-          void sender.sendToTopic(current.topicId, "media not supported (yet)");
+          void sender.sendToTopic(current.topicId, 'media not supported (yet)');
           return;
         }
-        if (text.startsWith("/")) {
+        if (text.startsWith('/')) {
           void handleTopicCommand(ctx, text);
           return;
         }
-        inject(ctx, text, "normal", msg.messageId);
+        inject(ctx, text, 'normal', msg.messageId);
       },
       (callback: TelegramCallback) => {
         const cfg = config;
@@ -408,7 +415,7 @@ export default function telegramRemote(pi: ExtensionAPI) {
     if (stored) {
       return `paused - stored topic '${stored.label}' (id ${stored.topicId})`;
     }
-    return "inactive";
+    return 'inactive';
   }
 
   const askProvider: RemoteAskProvider = (
@@ -423,19 +430,19 @@ export default function telegramRemote(pi: ExtensionAPI) {
       return { answer: Promise.resolve(undefined), cancel: () => {} };
     }
     const html = [
-      "<b>approval needed</b>",
+      '<b>approval needed</b>',
       `<pre>${escapeHtml(question)}</pre>`,
-      detail ? `<code>${escapeHtml(detail)}</code>` : "",
+      detail ? `<code>${escapeHtml(detail)}</code>` : '',
     ]
       .filter(Boolean)
-      .join("\n");
+      .join('\n');
     askDepth++;
     const ask = sender.askInTopic(
       current.topicId,
       html,
       [
-        { label: "Allow", data: "allow" },
-        { label: "Deny", data: "deny" },
+        { label: 'Allow', data: 'allow' },
+        { label: 'Deny', data: 'deny' },
       ],
       {
         timeoutMs: cfg.permissionTimeoutMin
@@ -455,8 +462,8 @@ export default function telegramRemote(pi: ExtensionAPI) {
     return {
       answer: ask.result.then((outcome) => {
         if (outcome === undefined) return undefined;
-        if (outcome === "timeout") return false; // fail-safe deny
-        return outcome.data === "allow";
+        if (outcome === 'timeout') return false; // fail-safe deny
+        return outcome.data === 'allow';
       }),
       cancel: (reason) => {
         ask.cancel(reason ? `<i>${escapeHtml(reason)}</i>` : undefined);
@@ -474,13 +481,13 @@ export default function telegramRemote(pi: ExtensionAPI) {
       onError: (err) => {
         if (err instanceof PollConflictError) {
           ctx.ui.notify(
-            "another session owns the Telegram poller; remote deactivated",
-            "error",
+            'another session owns the Telegram poller; remote deactivated',
+            'error',
           );
           void deactivate();
           return;
         }
-        ctx.ui.notify(`telegram: ${err.message}`, "error");
+        ctx.ui.notify(`telegram: ${err.message}`, 'error');
       },
     });
   }
@@ -492,14 +499,14 @@ export default function telegramRemote(pi: ExtensionAPI) {
     if (active) {
       ctx.ui.notify(
         `remote already active - ${active.label} (topic ${active.topicId})`,
-        "warning",
+        'warning',
       );
       return;
     }
     if (probing) {
       ctx.ui.notify(
-        "setup probe is running; run /remote setup to stop it first",
-        "error",
+        'setup probe is running; run /remote setup to stop it first',
+        'error',
       );
       return;
     }
@@ -507,7 +514,7 @@ export default function telegramRemote(pi: ExtensionAPI) {
     try {
       cfg = await loadConfig();
     } catch (err) {
-      ctx.ui.notify(err instanceof Error ? err.message : String(err), "error");
+      ctx.ui.notify(err instanceof Error ? err.message : String(err), 'error');
       return;
     }
     const label = labelArg || pi.getSessionName() || DEFAULT_LABEL;
@@ -531,29 +538,29 @@ export default function telegramRemote(pi: ExtensionAPI) {
       active = { topicId, label: topicLabel, since: Date.now() };
       if (cfg.relayPermissions) setRemoteAskProvider(askProvider);
       stored = { topicId, label: topicLabel };
-      pi.appendEntry("telegram-remote", { topicId, label: topicLabel });
+      pi.appendEntry('telegram-remote', { topicId, label: topicLabel });
       await sender.sendToTopic(
         topicId,
         [
-          "<b>pi remote active</b>",
+          '<b>pi remote active</b>',
           `<code>${escapeHtml(topicLabel)}</code>`,
-          "Messages in this topic reach the pi session. /help lists commands.",
-        ].join("\n"),
+          'Messages in this topic reach the pi session. /help lists commands.',
+        ].join('\n'),
       );
       ctx.ui.notify(
         `Telegram remote active - ${topicLabel} (topic ${topicId})`,
-        "info",
+        'info',
       );
     } catch (err) {
       if (err instanceof PollConflictError) {
         ctx.ui.notify(
-          "another session owns the Telegram poller (Telegram reports a competing getUpdates request)",
-          "error",
+          'another session owns the Telegram poller (Telegram reports a competing getUpdates request)',
+          'error',
         );
       } else {
         ctx.ui.notify(
           `telegram remote failed: ${err instanceof Error ? err.message : String(err)}`,
-          "error",
+          'error',
         );
       }
       await deactivate();
@@ -564,26 +571,23 @@ export default function telegramRemote(pi: ExtensionAPI) {
     const current = active;
     const sender = transport;
     if (!current || !sender) {
-      ctx.ui.notify("remote is not active", "warning");
+      ctx.ui.notify('remote is not active', 'warning');
       return;
     }
     let confirmed = false;
     if (ctx.hasUI) {
       confirmed = await ctx.ui.confirm(
         `Delete Telegram topic '${current.label}'?`,
-        "Its chat history cannot be undone.",
+        'Its chat history cannot be undone.',
       );
     }
     if (!confirmed) {
       await sender.sendToTopic(
         current.topicId,
-        "<b>paused</b> - disabled from the TUI\nrun /remote on to reconnect",
+        '<b>paused</b> - disabled from the TUI\nrun /remote on to reconnect',
       );
       await deactivate();
-      ctx.ui.notify(
-        `remote stopped; topic '${current.label}' kept`,
-        "info",
-      );
+      ctx.ui.notify(`remote stopped; topic '${current.label}' kept`, 'info');
       return;
     }
     try {
@@ -591,13 +595,13 @@ export default function telegramRemote(pi: ExtensionAPI) {
     } catch (err) {
       ctx.ui.notify(
         `could not delete topic: ${err instanceof Error ? err.message : String(err)} (continuing)`,
-        "warning",
+        'warning',
       );
     }
-    pi.appendEntry("telegram-remote", { deleted: true });
+    pi.appendEntry('telegram-remote', { deleted: true });
     stored = undefined;
     await deactivate();
-    ctx.ui.notify(`remote off; topic '${current.label}' deleted`, "info");
+    ctx.ui.notify(`remote off; topic '${current.label}' deleted`, 'info');
   }
 
   async function cmdStatus(ctx: ExtensionCommandContext): Promise<void> {
@@ -619,54 +623,54 @@ export default function telegramRemote(pi: ExtensionAPI) {
       }
     }
     lines.push(await ownershipText());
-    ctx.ui.notify(lines.join("\n"), "info");
+    ctx.ui.notify(lines.join('\n'), 'info');
   }
 
   async function cmdSetup(ctx: ExtensionCommandContext): Promise<void> {
     if (probing) {
       await stopProbe();
-      ctx.ui.notify("setup probe stopped", "info");
+      ctx.ui.notify('setup probe stopped', 'info');
       return;
     }
     if (active) {
-      ctx.ui.notify("remote is active; run /remote off first", "error");
+      ctx.ui.notify('remote is active; run /remote off first', 'error');
       return;
     }
     let cfg: RemoteConfig;
     try {
       cfg = await loadConfig();
     } catch (err) {
-      ctx.ui.notify(err instanceof Error ? err.message : String(err), "error");
+      ctx.ui.notify(err instanceof Error ? err.message : String(err), 'error');
       return;
     }
-    if (!(await acquireLock("setup probe", ctx))) return;
+    if (!(await acquireLock('setup probe', ctx))) return;
     const probe = makeTransport(cfg, ctx);
     try {
       config = cfg;
       await probe.start((msg: TelegramMessage) => {
-        if (msg.chatType !== "group" && msg.chatType !== "supergroup") return;
+        if (msg.chatType !== 'group' && msg.chatType !== 'supergroup') return;
         ctx.ui.notify(
-          `chat_id: ${msg.chatId}, user_id: ${msg.fromUserId}, text: ${msg.text ?? "(no text)"}`,
-          "info",
+          `chat_id: ${msg.chatId}, user_id: ${msg.fromUserId}, text: ${msg.text ?? '(no text)'}`,
+          'info',
         );
       });
       startLockRefresh();
       probeTransport = probe;
       probing = true;
       ctx.ui.notify(
-        "setup probe running: send a message in the group to see its chat_id and user_id here; /remote setup again to stop",
-        "info",
+        'setup probe running: send a message in the group to see its chat_id and user_id here; /remote setup again to stop',
+        'info',
       );
     } catch (err) {
       if (err instanceof PollConflictError) {
         ctx.ui.notify(
-          "another session owns the Telegram poller (Telegram reports a competing getUpdates request)",
-          "error",
+          'another session owns the Telegram poller (Telegram reports a competing getUpdates request)',
+          'error',
         );
       } else {
         ctx.ui.notify(
           `telegram setup failed: ${err instanceof Error ? err.message : String(err)}`,
-          "error",
+          'error',
         );
       }
       stopLockRefresh();
@@ -675,10 +679,10 @@ export default function telegramRemote(pi: ExtensionAPI) {
     }
   }
 
-  pi.registerCommand("remote", {
-    description: "Control pi from a Telegram forum topic (on/off/status/setup)",
+  pi.registerCommand('remote', {
+    description: 'Control pi from a Telegram forum topic (on/off/status/setup)',
     getArgumentCompletions: (prefix) => {
-      const subs = ["on", "off", "status", "setup"].filter((s) =>
+      const subs = ['on', 'off', 'status', 'setup'].filter((s) =>
         s.startsWith(prefix),
       );
       return subs.length > 0 ? subs.map((s) => ({ value: s, label: s })) : null;
@@ -686,56 +690,55 @@ export default function telegramRemote(pi: ExtensionAPI) {
     handler: async (args, ctx) => {
       const parts = args.trim().split(/\s+/);
       const sub = parts[0];
-      const rest = parts.slice(1).join(" ");
+      const rest = parts.slice(1).join(' ');
       switch (sub) {
-        case "on":
+        case 'on':
           await cmdOn(rest, ctx);
           return;
-        case "off":
+        case 'off':
           await cmdOff(ctx);
           return;
-        case "status":
+        case 'status':
           await cmdStatus(ctx);
           return;
-        case "setup":
+        case 'setup':
           await cmdSetup(ctx);
           return;
         default:
           ctx.ui.notify(
-            "usage: /remote on [label] | off | status | setup",
-            "warning",
+            'usage: /remote on [label] | off | status | setup',
+            'warning',
           );
       }
     },
   });
 
-  pi.on("session_start", (_event, ctx) => {
+  pi.on('session_start', (_event, ctx) => {
     stored = undefined;
     for (const entry of ctx.sessionManager.getBranch()) {
-      if (entry.type !== "custom" || entry.customType !== "telegram-remote") {
+      if (entry.type !== 'custom' || entry.customType !== 'telegram-remote') {
         continue;
       }
       const data = entry.data as
-        | { topicId?: number; label?: string; deleted?: boolean }
-        | undefined;
+        { topicId?: number; label?: string; deleted?: boolean } | undefined;
       stored =
-        data && !data.deleted && typeof data.topicId === "number"
+        data && !data.deleted && typeof data.topicId === 'number'
           ? { topicId: data.topicId, label: data.label ?? DEFAULT_LABEL }
           : undefined;
     }
   });
 
-  pi.on("session_shutdown", async (event) => {
+  pi.on('session_shutdown', async (event) => {
     if (probing) await stopProbe();
     const current = active;
     const sender = transport;
     if (!current || !sender) return;
     const reasonText =
-      event.reason === "quit"
-        ? "pi exited"
-        : event.reason === "reload"
-          ? "runtime reloaded"
-          : "session switched";
+      event.reason === 'quit'
+        ? 'pi exited'
+        : event.reason === 'reload'
+          ? 'runtime reloaded'
+          : 'session switched';
     await withTimeout(
       sender.sendToTopic(
         current.topicId,
@@ -746,21 +749,21 @@ export default function telegramRemote(pi: ExtensionAPI) {
     await deactivate();
   });
 
-  pi.on("agent_start", () => {
+  pi.on('agent_start', () => {
     runStart = Date.now();
     toolCount = 0;
     lastAssistantText = undefined;
   });
 
-  pi.on("agent_settled", async (event) => {
+  pi.on('agent_settled', async (event) => {
     const started = runStart;
     runStart = undefined;
     const current = active;
     const sender = transport;
     if (!current || !sender || started === undefined) return;
-    const subtext = `Done in ${formatDuration(Date.now() - started)} - ${toolCount} tool call${toolCount === 1 ? "" : "s"}`;
+    const subtext = `Done in ${formatDuration(Date.now() - started)} - ${toolCount} tool call${toolCount === 1 ? '' : 's'}`;
     const body = event.aborted
-      ? ["Run aborted"]
+      ? ['Run aborted']
       : lastAssistantText?.trim()
         ? markdownChunks(lastAssistantText, DIGEST_CHUNK_CHARS)
         : [];
@@ -773,12 +776,12 @@ export default function telegramRemote(pi: ExtensionAPI) {
     }
     for (let i = 0; i < body.length; i++) {
       const tail =
-        i === body.length - 1 ? `\n\n<i>${escapeHtml(subtext)}</i>` : "";
+        i === body.length - 1 ? `\n\n<i>${escapeHtml(subtext)}</i>` : '';
       await sender.sendToTopic(current.topicId, body[i] + tail);
     }
   });
 
-  pi.on("tool_execution_start", async (event) => {
+  pi.on('tool_execution_start', async (event) => {
     const current = active;
     const sender = transport;
     if (!current || !sender) return;
@@ -790,25 +793,25 @@ export default function telegramRemote(pi: ExtensionAPI) {
     );
   });
 
-  pi.on("tool_execution_end", (event) => {
+  pi.on('tool_execution_end', (event) => {
     if (runStart !== undefined && !event.parentToolCallId) toolCount += 1;
   });
 
-  pi.on("message_end", async (event) => {
+  pi.on('message_end', async (event) => {
     const message = event.message as { role: string; content: unknown };
-    if (message.role === "assistant") {
+    if (message.role === 'assistant') {
       lastAssistantText = messageText(message.content) || undefined;
       return;
     }
     const current = active;
     const sender = transport;
-    if (!current || !sender || message.role !== "user") return;
+    if (!current || !sender || message.role !== 'user') return;
     const text = messageText(message.content);
-    if (text.startsWith("[tg] ")) {
+    if (text.startsWith('[tg] ')) {
       const index = pendingQueued.findIndex((q) => q.text === text);
       if (index !== -1) {
         const [queued] = pendingQueued.splice(index, 1);
-        await sender.sendToTopic(current.topicId, "sent", {
+        await sender.sendToTopic(current.topicId, 'sent', {
           replyToMessageId: queued.messageId,
         });
       }
@@ -823,22 +826,22 @@ export default function telegramRemote(pi: ExtensionAPI) {
     }
   });
 
-  pi.on("ui_prompt_start", async (event) => {
+  pi.on('ui_prompt_start', async (event) => {
     const current = active;
     const sender = transport;
     if (!current || !sender) return;
     if (askDepth > 0) return;
-    const title = event.title ? `: ${event.title}` : "";
+    const title = event.title ? `: ${event.title}` : '';
     await sender.sendToTopic(
       current.topicId,
       escapeHtml(`waiting for input in the TUI (${event.kind}${title})`),
     );
   });
 
-  pi.on("ui_prompt_end", async () => {
+  pi.on('ui_prompt_end', async () => {
     const current = active;
     const sender = transport;
     if (!current || !sender) return;
-    await sender.sendToTopic(current.topicId, "resumed");
+    await sender.sendToTopic(current.topicId, 'resumed');
   });
 }

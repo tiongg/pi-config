@@ -11,16 +11,16 @@ ambiguous commands escalated to a single confirmation.
 
 Requirements and how they map:
 
-| Requirement | Mechanism |
-|---|---|
+| Requirement                                   | Mechanism                                                                                                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Full read/write/delete control of the project | `-v "$DIR:/workspace/<base>"` read-write bind mount (`<base>` = last two path components, e.g. `ottr-dev`, so each project gets its own session bucket) |
-| Cannot read/list/delete anything outside it | Nothing else is mounted — kernel-enforced (mount namespace), not policy-interpreted |
-| `/tmp` scratchpad | Container's own ephemeral `/tmp` |
-| Explicit extra read permissions | `pid --ro /path` mounts, read-only, at `/ro/<name>` |
-| Git: diffs, local commits | git in image; identity passed via env; `safe.directory` preconfigured |
-| Git: push always manual | No credentials/SSH in container (can't push) **and** hard-blocked by the extension |
-| No approving every CLI call | `auto-approve` classifies with the active provider's fast-tier model; safe → run, risky → one prompt |
-| Deterministic, no way out | Docker boundary. The classifier is UX only; a wrong approval can only affect the container interior |
+| Cannot read/list/delete anything outside it   | Nothing else is mounted — kernel-enforced (mount namespace), not policy-interpreted                                                                     |
+| `/tmp` scratchpad                             | Container's own ephemeral `/tmp`                                                                                                                        |
+| Explicit extra read permissions               | `pid --ro /path` mounts, read-only, at `/ro/<name>`                                                                                                     |
+| Git: diffs, local commits                     | git in image; identity passed via env; `safe.directory` preconfigured                                                                                   |
+| Git: push always manual                       | No credentials/SSH in container (can't push) **and** hard-blocked by the extension                                                                      |
+| No approving every CLI call                   | `auto-approve` classifies with the active provider's fast-tier model; safe → run, risky → one prompt                                                    |
+| Deterministic, no way out                     | Docker boundary. The classifier is UX only; a wrong approval can only affect the container interior                                                     |
 
 The earlier finding that motivated this: host-side sandboxing packages hook
 `read`/`write`/`edit` but `ls`/`find`/`grep` bypass them. Inside the container
@@ -201,7 +201,7 @@ same layering trick as the auth forward: `mcp.json`, `SYSTEM.md`,
   `config/`), `PID_SYNC_RO=0` forces every synced path read-write; any other
   non-empty value is an error. When the sync is on, `pid` prints the chosen
   mode as one line on stderr, e.g. `pid: agent config read-only except
-  config/ (set PID_SYNC_RO=0 to allow writes)`.
+config/ (set PID_SYNC_RO=0 to allow writes)`.
 - **settings.json and models-store.json are deliberately not synced**: the
   host settings load `pi-sandbox`/`pi-permission-system` (OS-level host
   packages that must not run inside Docker), and the models store carries
@@ -338,7 +338,7 @@ same image support as on the host.
   Clipboard text is never served.
 - Bind mount ownership: files created in the container are owned by root,
   matching this WSL setup. On multi-user hosts, match UIDs.
-- Prompt injection can still steer the model into doing things *inside* the
+- Prompt injection can still steer the model into doing things _inside_ the
   project (e.g. deleting project files, writing a bad commit). That is
   explicitly accepted here: the project is git-backed and the requirement
   grants full control. Back up before risky work.

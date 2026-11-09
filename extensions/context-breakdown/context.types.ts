@@ -1,4 +1,5 @@
-export type CategoryKey = "system" | "contextFiles" | "skills" | "memory" | "tools" | "messages";
+export type CategoryKey =
+  'system' | 'contextFiles' | 'skills' | 'memory' | 'tools' | 'messages';
 
 export type Item = {
   label: string;

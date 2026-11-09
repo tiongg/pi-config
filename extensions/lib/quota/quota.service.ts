@@ -1,6 +1,6 @@
-import { state, type StateStore } from "../state.ts";
-import { QuotaFetchError } from "./quota.errors.ts";
-import type { QuotaAdapter, QuotaReport } from "./quota.types.ts";
+import { state, type StateStore } from '../state.ts';
+import { QuotaFetchError } from './quota.errors.ts';
+import type { QuotaAdapter, QuotaReport } from './quota.types.ts';
 
 /** The slice of pi's model registry that resolves provider API keys. */
 export type QuotaKeySource = {
@@ -21,7 +21,7 @@ export async function fetchQuotaReport(
   now: () => number = Date.now,
 ): Promise<QuotaReport> {
   const until = store.getItem<number>(backoffKey(adapter.provider));
-  const remaining = typeof until === "number" ? until - now() : 0;
+  const remaining = typeof until === 'number' ? until - now() : 0;
   if (remaining > 0) {
     throw new QuotaFetchError(
       `${adapter.provider} quota endpoint rate limited (retry after ${Math.ceil(remaining / 1000)}s)`,

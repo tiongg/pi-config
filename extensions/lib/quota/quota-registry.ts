@@ -1,6 +1,6 @@
-import { anthropicQuotaAdapter } from "./anthropic.service.ts";
-import type { QuotaAdapter } from "./quota.types.ts";
-import { zaiQuotaAdapter } from "./zai.service.ts";
+import { anthropicQuotaAdapter } from './anthropic.service.ts';
+import type { QuotaAdapter } from './quota.types.ts';
+import { zaiQuotaAdapter } from './zai.service.ts';
 
 const adapters = new Map<string, QuotaAdapter>(
   [zaiQuotaAdapter, anthropicQuotaAdapter].map((a) => [a.provider, a]),

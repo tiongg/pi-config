@@ -3,7 +3,7 @@ export class QuotaFetchError extends Error {
 
   constructor(message: string, retryAfterMs: number | null = null) {
     super(message);
-    this.name = "QuotaFetchError";
+    this.name = 'QuotaFetchError';
     this.retryAfterMs = retryAfterMs;
   }
 }
@@ -21,9 +21,14 @@ export function parseRetryAfter(
   return Number.isFinite(at) ? Math.max(0, at - now) : null;
 }
 
-export function quotaHttpError(res: Response, endpoint: string): QuotaFetchError {
-  const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
-  const hint = retryAfterMs ? ` (retry after ${Math.ceil(retryAfterMs / 1000)}s)` : "";
+export function quotaHttpError(
+  res: Response,
+  endpoint: string,
+): QuotaFetchError {
+  const retryAfterMs = parseRetryAfter(res.headers.get('retry-after'));
+  const hint = retryAfterMs
+    ? ` (retry after ${Math.ceil(retryAfterMs / 1000)}s)`
+    : '';
   return new QuotaFetchError(
     `${endpoint} returned HTTP ${res.status}${hint}`,
     retryAfterMs,
